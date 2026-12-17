@@ -1,0 +1,54 @@
+Here is the fixed contract addressing the reported vulnerabilities (state variable shadowing and unchecked low-level call), along with hardening for ownership and withdrawal accounting:
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract Proxy {
+    address public Owner = msg.sender;
+
+    modifier onlyOwner {
+        require(msg.sender == Owner);
+        _;
+    }
+
+    function transferOwner(address _owner) public onlyOwner {
+        require(_owner != address(0));
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable onlyOwner {
+        bool success = target.call.value(msg.value)(data);
+        require(success);
+    }
+}
+
+contract VaultProxy is Proxy {
+    mapping (address => uint256) public Deposits;
+
+    function () public payable { }
+
+    function Vault() public payable onlyOwner {
+        deposit();
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.25 ether) {
+            Deposits[msg.sender] += msg.value;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount > 0 && Deposits[msg.sender] >= amount) {
+            Deposits[msg.sender] -= amount;
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+### Summary of Fixes
+1. **Removed state variable shadowing (`VaultProxy.Owner`)**: Removed the duplicate `Owner` declaration in `VaultProxy` and made `Proxy.Owner` `public` so both contracts share the same `Owner` state variable.
+2. **Checked low-level call return value (`Proxy.proxy`)**: Captured the boolean return value of `target.call.value(msg.value)(data)` and enforced it with `require(success)`.
+3. **Additional security fixes**:
+   - Restricted `proxy` and `Vault` with `onlyOwner` (and removed the `tx.origin` ownership takeover in `Vault`).
+   - Updated `onlyOwner` to revert via `require` instead of silently returning, added a zero-address check in `transferOwner`, and deducted `Deposits[msg.sender]` before transferring in `withdraw`.

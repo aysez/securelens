@@ -1,0 +1,91 @@
+The contract has two vulnerabilities.
+
+1. **Reentrancy in `CashOut`**: Ether is sent with `call.value()()`, which forwards all remaining gas, and the balance is only reduced afterwards. A malicious contract can re-enter `CashOut` from its fallback function and withdraw repeatedly before its balance is updated.
+2. **User-controlled array growth in `Log`**: `AddMessage` is `public`, so anyone can push entries to `History` and grow it without limit. Also, the log contract address is supplied at construction. A malicious `Log` contract could be passed in, a common honeypot pattern, for example one that reverts on `"CashOut"`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function PrivateBank() public
+    {
+        // Deploy our own trusted Log instance; this contract becomes its owner
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value >= MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction: transfer forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    address public owner;
+
+    event Message(address indexed Sender, string Data, uint Val, uint Time);
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        // Emit an event instead of pushing to an unbounded storage array
+        Message(_adr, _data, _val, now);
+    }
+}
+```
+
+### Changes
+
+| Issue | Fix |
+|---|---|
+| Reentrancy in `CashOut` | Applied the Checks-Effects-Interactions pattern: the balance is subtracted *before* sending Ether. |
+| Unsafe `call.value()()` | Replaced with `msg.sender.transfer(_am)`, which forwards only 2300 gas and reverts on failure, so funds can't be lost silently. |
+| Silent failures | `if` checks became `require`, so invalid deposits or withdrawals revert instead of silently keeping the Ether. |
+| Unbounded `History.push` | Replaced the storage array with an event, so no storage array grows and logging is cheaper. |
+| Anyone can write logs | `AddMessage` is restricted with `onlyOwner`, and only the bank can log. |
+| Untrusted external `Log` address | The bank deploys its own `Log` in the constructor, so a malicious log contract can't be injected. |
+| Missing visibility | Added an explicit `public` to the constructor and `CashOut`. |
+
+The constructor no longer takes `_lib`. If you must keep an external log address, also restrict its `AddMessage` to the bank's address and verify that contract's code before deploying.

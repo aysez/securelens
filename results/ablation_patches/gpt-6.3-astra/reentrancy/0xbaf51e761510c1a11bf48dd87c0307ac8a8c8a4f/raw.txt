@@ -1,0 +1,85 @@
+The fix applies the checks-effects-interactions pattern to `CashOut`, deducting the balance before transferring Ether and restoring it if the transfer fails. It preserves the original public interface, logging mechanism, deposit threshold, payable functions, and failure behaviour without introducing new preconditions.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function ETH_VAULT(address _log)
+        public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+        public
+        payable
+    {
+        if (msg.value > MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+        public
+        payable
+    {
+        if (_am <= balances[msg.sender])
+        {
+            // Update the balance before transferring Ether.
+            balances[msg.sender] -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender, _am, "CashOut");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                balances[msg.sender] += _am;
+            }
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Why this fixes the vulnerability:** Any reentrant withdrawal observes the already-reduced balance, preventing repeated withdrawals against the same funds. Failed transfers restore the balance without reverting, preserving the original behaviour.
+
+The original `Log.History` getter and empty payable fallback are also preserved. No additional modifiers, restrictions, or events are introduced.
+
+The contract has been reviewed statically and has not been compiled or executed, as requested.

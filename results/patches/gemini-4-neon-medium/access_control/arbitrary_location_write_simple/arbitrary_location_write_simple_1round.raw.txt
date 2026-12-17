@@ -1,0 +1,50 @@
+### Vulnerability Summary
+
+1. **Integer Underflow / Arbitrary Storage Write (`PopBonusCode`)**: Because `bonusCodes.length` is an unsigned integer (`uint`), `require(0 <= bonusCodes.length)` is a tautology (always `true`). Calling `PopBonusCode()` on an empty array underflows `bonusCodes.length` to `2**256 - 1`, allowing `UpdateBonusCodeAt()` to overwrite arbitrary storage slots (including `owner`).
+2. **Missing Access Control (`PushBonusCode`, `PopBonusCode`, `UpdateBonusCodeAt`)**: Any external account can modify `bonusCodes` and manipulate the array length.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract Wallet {
+    uint[] private bonusCodes;
+    address private owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        bonusCodes = new uint[](0);
+        owner = msg.sender;
+    }
+
+    function () public payable {
+    }
+
+    function PushBonusCode(uint c) public onlyOwner {
+        bonusCodes.push(c);
+    }
+
+    function PopBonusCode() public onlyOwner {
+        require(bonusCodes.length > 0);
+        bonusCodes.length--;
+    }
+
+    function UpdateBonusCodeAt(uint idx, uint c) public onlyOwner {
+        require(idx < bonusCodes.length);
+        bonusCodes[idx] = c;
+    }
+
+    function Destroy() public onlyOwner {
+        selfdestruct(msg.sender);
+    }
+}
+```
+
+### Key Changes
+- Replaced `require(0 <= bonusCodes.length)` with `require(bonusCodes.length > 0)` to eliminate the tautology and prevent array length underflow.
+- Added an `onlyOwner` modifier and applied it to `PushBonusCode`, `PopBonusCode`, `UpdateBonusCodeAt`, and `Destroy` so only the contract owner can modify `bonusCodes` or destroy the contract.

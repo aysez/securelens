@@ -1,0 +1,95 @@
+The functional check failed because of the `Log` contract, not because of `CashOut`.
+
+**Why it broke:** the patch added `onlyOwner` to `Log.AddMessage`. In the test, the user's account deploys `Log`, so that account becomes `owner`. But `ETH_VAULT` is the contract that calls `AddMessage`. So every `Deposit` reverted inside the log call, and so did the attack transaction. The patch also changed the public interface: it removed `History`, made `CashOut` non-payable and added a new `require(_am > 0)` precondition.
+
+**Fix:**
+1. Restore `Log` to its original form.
+2. Fix reentrancy in `CashOut` only, using Checks-Effects-Interactions. The balance is reduced before the external call, so a reentrant `CashOut` sees a balance that is already lower and does nothing.
+3. Keep the original `if`-based behaviour, with no added `require` checks. If the send fails, the balance is restored, as in the original, where it was simply never deducted.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+    
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+    
+    function ETH_VAULT(address _log)
+    public 
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    payable
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects first: update state BEFORE the external call (CEI pattern),
+            // so any re-entrant CashOut sees the already-reduced balance.
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                // Send failed: restore the balance (same net effect as the
+                // original code, which only deducted on success).
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Expected test results:**
+- **Functional check:** passes. A deposit of 2 ETH is logged without error. `CashOut(2 ETH)` deducts the balance, sends the ETH to the user (an externally owned account) and logs the cash-out. The final balance is 0 and the user receives exactly 2 ETH back, after gas.
+- **Exploit:** the attack no longer succeeds. The attacker deposits 2 ETH and calls `CashOut(2 ETH)`; its balance is set to 0 before the ETH is sent. When its fallback re-enters `CashOut(2 ETH)`, the check `2 ETH <= 0` is false, so nothing happens. The attacker ends with exactly its 2 ETH stake (not more), and the vault still holds the victim's 5 ETH. Both assertions in the exploit test therefore fail.

@@ -1,0 +1,95 @@
+Here is the fixed contract addressing both vulnerabilities:
+
+1. **Reentrancy in `PrivateBank.CashOut`**: Applied the **Checks-Effects-Interactions** pattern by deducting `balances[msg.sender]` before any external calls, added a `nonReentrant` guard to prevent single- and cross-function reentrancy, and used `require` so failed transfers revert all state changes.
+2. **Uncontrolled array growth in `Log.AddMessage`**: Restricted `AddMessage` to authorized callers (`onlyAuthorized`) so arbitrary users cannot grow `History` unboundedly, and used a `memory` struct instead of mutating a storage `LastMsg` variable.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank {
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateBank(address _log) public {
+        require(_log != address(0));
+        TransferLog = Log(_log);
+    }
+
+    function Deposit() public payable nonReentrant {
+        require(msg.value >= MinDeposit);
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am) public nonReentrant {
+        require(_am <= balances[msg.sender]);
+
+        // Effects before interactions
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+        require(msg.sender.call.value(_am)());
+    }
+
+    function() public payable {}
+}
+
+contract Log {
+    struct Message {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    address public owner;
+    mapping (address => bool) public authorized;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyAuthorized() {
+        require(msg.sender == owner || authorized[msg.sender]);
+        _;
+    }
+
+    function Log() public {
+        owner = msg.sender;
+    }
+
+    function authorize(address _addr) public onlyOwner {
+        require(_addr != address(0));
+        authorized[_addr] = true;
+    }
+
+    function revoke(address _addr) public onlyOwner {
+        authorized[_addr] = false;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data) public onlyAuthorized {
+        Message memory newMsg = Message(_adr, _data, _val, now);
+        History.push(newMsg);
+    }
+}
+```
+
+> **Note:** After deploying `Log` and `PrivateBank`, call `Log.authorize(address(privateBank))` from the `Log` owner account so `PrivateBank` is permitted to write to `History`.

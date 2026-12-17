@@ -1,0 +1,49 @@
+The vulnerability is an **integer overflow** in `count += input`. Solidity 0.4.x does not check arithmetic, so if `count + input` exceeds `2^256 - 1`, the result wraps around to a small number.
+
+The fix is to check for overflow before (or after) the addition, either with an inline check or with a SafeMath library.
+
+### Fixed Contract (inline check)
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowAdd {
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        uint256 newCount = count + input;
+        require(newCount >= count); // reverts on overflow
+        count = newCount;
+    }
+}
+```
+
+### Alternative: using SafeMath
+
+```solidity
+pragma solidity ^0.4.19;
+
+library SafeMath {
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a);
+        return c;
+    }
+}
+
+contract IntegerOverflowAdd {
+    using SafeMath for uint256;
+
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        count = count.add(input);
+    }
+}
+```
+
+### Why this works
+- For unsigned integers, an overflowing addition always produces a result smaller than either operand. Checking `c >= a` therefore detects the wraparound.
+- `require` reverts the transaction, so the state change is undone and `count` never holds a wrapped value.
+
+**Note:** If you can upgrade, Solidity **0.8.0+** checks for overflow automatically and reverts on its own. In that version, `count += input;` is safe without any extra code.

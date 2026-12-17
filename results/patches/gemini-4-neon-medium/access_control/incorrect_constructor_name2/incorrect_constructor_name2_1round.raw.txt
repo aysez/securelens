@@ -1,0 +1,31 @@
+### Vulnerability
+**Incorrect Constructor Name (SWC-118):** The contract is named `Missing`, but the intended constructor is named `missing()` (lowercase `m`). Because of the mismatch, `missing()` is compiled as a regular `public` function rather than a constructor. Anyone can call `missing()` to overwrite `owner` with their own address and then call `withdraw()` to drain the contract's funds.
+
+### Fixed Contract
+Use the `constructor()` keyword (supported in Solidity `^0.4.24`) so ownership can only be set once at deployment:
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function () public payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```

@@ -1,0 +1,177 @@
+The `Collect` function sends Ether before it reduces the caller's balance. A malicious contract can re-enter `Collect` (or `Deposit`) from its fallback function and withdraw the same balance many times. The fix applies **Checks-Effects-Interactions**: reduce the balance first, then make the external call, and restore the balance if the call fails. A simple reentrancy guard adds a second layer of protection.
+
+Two related problems are also fixed:
+- **`LogFile.AddMessage`** could be called by anyone, so anyone could grow `History` without limit. It is now restricted to an authorized writer, which is the `PRIVATE_ETH_CELL` contract.
+- **`SetMinSum`, `SetLogFile` and `Initialized`** had no access control, so anyone could front-run the configuration. They are now owner-only.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PRIVATE_ETH_CELL
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    bool private locked;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    // Constructor (pre-0.4.22 syntax)
+    function PRIVATE_ETH_CELL()
+    public
+    {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        require(address(Log) != address(0));
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        // Checks
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects (state updated BEFORE the external call)
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        if (msg.sender.call.value(_am)())
+        {
+            Log.AddMessage(msg.sender, _am, "Collect");
+        }
+        else
+        {
+            // Revert the effect if the transfer failed
+            balances[msg.sender] += _am;
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public writer;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyWriter() {
+        require(msg.sender == writer);
+        _;
+    }
+
+    function LogFile()
+    public
+    {
+        owner = msg.sender;
+    }
+
+    // Owner sets the PRIVATE_ETH_CELL contract address as the only allowed writer
+    function SetWriter(address _writer)
+    public
+    onlyOwner
+    {
+        require(_writer != address(0));
+        writer = _writer;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyWriter
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+### Summary of changes
+1. **Reentrancy fix:** `balances[msg.sender] -= _am` now runs before `msg.sender.call.value(_am)()`. If the call fails, the deduction is reversed.
+2. **Reentrancy guard:** A `nonReentrant` modifier on `Collect` and `Deposit` blocks cross-function reentrancy through the shared `balances` mapping.
+3. **`Collect` is no longer `payable`:** it should not accept Ether.
+4. **Access control on setup:** an `owner` is set in the constructor, and `SetMinSum`, `SetLogFile` and `Initialized` are `onlyOwner`.
+5. **Protected log array:** `AddMessage` is restricted to an authorized `writer`, so arbitrary users can no longer grow `History`.
+
+**Deployment order:**
+1. Deploy `LogFile`.
+2. Deploy `PRIVATE_ETH_CELL`.
+3. Call `LogFile.SetWriter(<cell address>)`.
+4. Call `SetLogFile(<log address>)` and `SetMinSum(...)`.
+5. Call `Initialized()`.

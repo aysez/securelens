@@ -1,0 +1,40 @@
+The current patch is already correct, so the contract below keeps the same logic.
+
+- **Overflow is blocked.** `SafeMath.mul` computes `c = a * b` and then checks `c / a == b`. If the multiplication wraps past 2^256 − 1, that check fails. The transaction reverts and `count` keeps its old value, so the overflowed number can never reach storage.
+- **Zero is handled safely.** When `count` is 0, the function returns 0 before dividing, so there is no division by zero. This matches the original behaviour, where `0 * x == 0`.
+- **Honest users see no change.** Any `input` whose product fits in a `uint256` behaves exactly as before. The only new revert is the overflow case, which is the attack.
+- **Interface is unchanged.** The contract name, the `count()` getter, `run(uint256)`, and the constructor are the same. No new modifiers or preconditions were added.
+
+```solidity
+pragma solidity ^0.4.19;
+
+library SafeMath {
+    function mul(uint256 a, uint256 b) internal pure returns (uint256) {
+        if (a == 0) {
+            return 0;
+        }
+        uint256 c = a * b;
+        require(c / a == b);
+        return c;
+    }
+}
+
+contract IntegerOverflowMul {
+    using SafeMath for uint256;
+
+    uint public count = 2;
+
+    function run(uint256 input) public {
+        // Reverts on overflow, so a wrapped value can never be written to storage
+        count = count.mul(input);
+    }
+}
+```
+
+For the regression tests:
+
+- **Overflow cases.** `run(2**255)` starting from `count == 2` should revert, and `count` should still be 2. Similarly, `run(2**256 - 1)` from `count == 2` should revert.
+- **Normal cases.**
+  - `run(3)` should set `count` to 6.
+  - `run(0)` should set `count` to 0. A later `run(x)` should then succeed and leave `count` at 0.
+  - `run(1)` should leave `count` unchanged.

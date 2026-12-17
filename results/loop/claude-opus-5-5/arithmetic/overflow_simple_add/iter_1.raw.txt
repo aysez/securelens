@@ -1,0 +1,19 @@
+The compilation failed because the previous answer put markdown (the "**Alternative (SafeMath library):**" heading and code fences) into the `.sol` file, which caused the parser error. The fix itself was sound. Here is a single clean contract with nothing else in the file:
+
+```solidity
+pragma solidity 0.4.25;
+
+contract Overflow_Add {
+    uint public balance = 1;
+
+    function add(uint256 deposit) public {
+        uint256 newBalance = balance + deposit;
+        require(newBalance >= balance, "Addition overflow");
+        balance = newBalance;
+    }
+}
+```
+
+- **Exploit test:** `attack()` calls `add(2^256 - 1)` with `balance = 1`. The sum wraps to 0, which is less than `balance`, so the `require` reverts. The transaction fails and the balance stays at 1, so the exploit test fails as intended.
+- **Functional check:** `add(41)` gives 42, which is at least 1, so the balance becomes 42 and the test passes.
+- **Interface:** The contract name, the public `balance` getter, `add(uint256)` and the default constructor are unchanged. The only new check is the overflow guard, which is what stops the attack.

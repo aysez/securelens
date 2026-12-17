@@ -1,0 +1,38 @@
+The current patch is correct. `require(input <= count)` is exactly the precondition needed to stop the underflow, and it adds no other restrictions:
+
+- **Vulnerability removed:** any `input > count` reverts, so `count` can never wrap around to a huge value near `2^256 - 1`.
+- **Honest behaviour preserved:** every call that previously produced a correct (non-wrapping) result still succeeds with the same outcome, including `input == 0` and `input == count`, which brings `count` to 0.
+- **Interface unchanged:** same contract name, same `count` public getter, same `run(uint256)` signature, no constructor or events added.
+
+The SafeMath alternative is equivalent in behaviour. Below is the fixed contract, using the SafeMath form because it is the idiomatic pattern for Solidity 0.4.x and keeps the guard tied to the arithmetic itself:
+
+```solidity
+pragma solidity ^0.4.19;
+
+library SafeMath {
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b <= a); // revert instead of underflowing
+        return a - b;
+    }
+}
+
+contract IntegerOverflowMinimal {
+    using SafeMath for uint256;
+
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        count = count.sub(input);
+    }
+}
+```
+
+The library function is `internal`, so it is inlined into the contract's bytecode. No separate library deployment or linking is needed, and the ABI is identical to the original.
+
+**Suggested regression checks for the Hardhat suite:**
+1. `count()` returns `1` after deployment.
+2. `run(0)` succeeds and `count` stays `1`.
+3. `run(1)` succeeds and `count` becomes `0`.
+4. After `count == 0`, `run(1)` reverts and `count` stays `0`.
+5. On a fresh deploy, `run(2)` reverts and `count` stays `1`, with no wrap to `2^256 - 1`.
+6. `run(2**256 - 1)` reverts.

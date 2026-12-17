@@ -1,0 +1,40 @@
+## Vulnerability
+
+`initWallet()` is a public function with no access control, and it can be called any number of times. Any attacker can call `initWallet()` to become `creator`, then call `migrateTo(attackerAddress)` and drain every user's funds.
+
+## Fix
+
+Set `creator` once, in a **constructor**, so it can never be reassigned. I also reordered `withdraw` to follow the Checks-Effects-Interactions pattern, updating the balance before the external call.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    // Fixed: constructor runs only once at deployment, so creator cannot be hijacked
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        assert(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+        balances[msg.sender] -= amount;   // effect before interaction
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        to.transfer(address(this).balance);
+    }
+}
+```
+
+**Key change:** `function initWallet() public` became `constructor() public`, which removes the unprotected re-initialization and the ownership takeover it allowed.

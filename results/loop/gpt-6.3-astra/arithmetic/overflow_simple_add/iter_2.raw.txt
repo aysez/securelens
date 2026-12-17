@@ -1,0 +1,18 @@
+```solidity
+pragma solidity 0.4.25;
+
+contract Overflow_Add {
+    uint256 public balance = 1;
+
+    function add(uint256 deposit) public {
+        require(deposit <= uint256(-1) - balance, "Integer overflow");
+        balance += deposit;
+    }
+}
+```
+
+The existing patch correctly prevents integer overflow while preserving all valid additions and the original public interface.
+
+**The issue is in the test harness.** It deploys `Overflow_Add_Safe` instead of `Overflow_Add`. Additionally, the security regression test expects a revert, so a passing test indicates successful prevention of overflow.
+
+The test harness must target `Overflow_Add` and interpret the regression test correctly. No further contract modification is necessary.

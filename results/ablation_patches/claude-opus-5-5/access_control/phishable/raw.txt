@@ -1,0 +1,39 @@
+The current patch fixes the `tx.origin` problem, but it breaks the task's rules in two ways:
+
+1. **The public interface changed.** `withdrawAll(address _recipient)` became `withdrawAll()`, so the function selector differs. Honest callers can no longer choose the recipient.
+2. **A new precondition was added.** `require(_owner != address(0))` in the constructor is not needed to stop the attack, so it should not be there.
+
+The actual vulnerability is authorizing with `tx.origin`. A phishing contract that the owner is tricked into calling can call `withdrawAll(attacker)` and still pass the check. Checking `msg.sender` instead is the minimal fix. It also covers the case where the owner is a contract wallet.
+
+Fixed contract:
+
+```solidity
+pragma solidity ^0.4.22;
+
+contract Phishable {
+    address public owner;
+
+    modifier onlyOwner() {
+        // Use msg.sender instead of tx.origin so intermediary (phishing)
+        // contracts cannot act on the owner's behalf.
+        require(msg.sender == owner, "Caller is not the owner");
+        _;
+    }
+
+    constructor(address _owner) public {
+        owner = _owner;
+    }
+
+    function () public payable {} // collect ether
+
+    function withdrawAll(address _recipient) public onlyOwner {
+        _recipient.transfer(address(this).balance);
+    }
+}
+```
+
+**What the regression tests should show:**
+- The owner calls `withdrawAll(recipient)` directly. It succeeds and the recipient gets the full balance, same as before.
+- A non-owner EOA calls `withdrawAll(x)`. It reverts.
+- The owner calls a malicious contract, which then calls `withdrawAll(attacker)`. It reverts, because `msg.sender` is the attack contract and not the owner. With the original code, this call succeeded.
+- Sending plain ether through the fallback still works.

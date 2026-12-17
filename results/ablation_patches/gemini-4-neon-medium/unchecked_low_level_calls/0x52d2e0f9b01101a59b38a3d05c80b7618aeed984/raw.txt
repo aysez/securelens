@@ -1,0 +1,41 @@
+### Review of the Current Patched Version
+
+The current patch fixes the `UNCHECKED_LL_CALLS` vulnerability in `getTokens`, but introduces unnecessary preconditions that break normal usage for honest callers:
+
+1. **Unnecessary `onlyOwner` restrictions**: Adding `onlyOwner` to `withdrawTokens`, `withdrawEther`, and `getTokens` blocks non-owner callers who could previously invoke these functions (note that `withdrawTokens` and `withdrawEther` already send funds exclusively to `owner`, and `getTokens` was intentionally callable by anyone).
+2. **Unnecessary `require(addr != address(0))` check**: Rejects valid calls such as `getTokens(0, address(0))` that succeeded in the original contract.
+3. **Unnecessary `require(tc.transfer(...))` check**: Adds a new precondition to `withdrawTokens` unrelated to the unchecked low-level call vulnerability at line 27, which can break compatibility with tokens whose `transfer` returns `false` on zero-balance transfers or omits a return value.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Token {
+    function transfer(address _to, uint _value) public returns (bool success);
+    function balanceOf(address _owner) public constant returns (uint balance);
+}
+
+contract EtherGet {
+    address owner;
+
+    function EtherGet() public {
+        owner = msg.sender;
+    }
+
+    function withdrawTokens(address tokenContract) public {
+        Token tc = Token(tokenContract);
+        tc.transfer(owner, tc.balanceOf(this));
+    }
+
+    function withdrawEther() public {
+        owner.transfer(this.balance);
+    }
+
+    function getTokens(uint num, address addr) public {
+        for (uint i = 0; i < num; i++) {
+            require(addr.call.value(0 wei)());
+        }
+    }
+}
+```

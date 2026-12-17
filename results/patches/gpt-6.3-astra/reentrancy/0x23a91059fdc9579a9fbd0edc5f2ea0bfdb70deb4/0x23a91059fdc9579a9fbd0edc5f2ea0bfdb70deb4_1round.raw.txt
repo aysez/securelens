@@ -1,0 +1,88 @@
+The fixed contract uses the **Checks-Effects-Interactions pattern**, a **reentrancy guard**, and **event-based logging** to address both reported vulnerabilities.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Log {
+    event Message(
+        address indexed Sender,
+        uint Val,
+        string Data,
+        uint Time
+    );
+
+    function AddMessage(
+        address _adr,
+        uint _val,
+        string _data
+    )
+        internal
+    {
+        Message(_adr, _val, _data, now);
+    }
+}
+
+contract PrivateBank is Log {
+    mapping(address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    bool private locked = false;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(msg.value >= MinDeposit);
+
+        // Prevent arithmetic overflow.
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+
+        balances[msg.sender] += msg.value;
+
+        AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+        public
+        nonReentrant
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects
+        balances[msg.sender] -= _am;
+
+        AddMessage(msg.sender, _am, "CashOut");
+
+        // Interactions
+        require(msg.sender.call.value(_am)());
+    }
+
+    function() public payable {
+        Deposit();
+    }
+}
+```
+
+### Security fixes
+
+- **Reentrancy:** Deducts the withdrawal amount before transferring Ether.
+- **Cross-function reentrancy:** Applies the same `nonReentrant` modifier to both `Deposit()` and `CashOut()`.
+- **User-controlled array growth:** Replaces `History.push(LastMsg)` with event-based logging.
+- **Failed transfers:** Uses `require()` to revert the entire transaction if the Ether transfer fails.
+- **Integer overflow:** Checks deposit arithmetic before updating balances.
+- **Uncredited deposits:** Routes fallback payments through `Deposit()` and rejects deposits below the minimum.
+
+**Compatibility note:** This version retains Solidity `^0.4.19` syntax. The external logging contract dependency and constructor argument are removed. Transaction history is now available through blockchain event logs instead of the `History` storage array.
+
+The code has not been compiled or tested.

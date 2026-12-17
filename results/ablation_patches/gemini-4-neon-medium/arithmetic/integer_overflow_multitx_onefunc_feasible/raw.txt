@@ -1,0 +1,26 @@
+The current patched version correctly fixes the integer underflow vulnerability without altering the contract's public interface or breaking legitimate behavior:
+
+- **Vulnerability removed:** Checking `require(input <= count, "Integer underflow");` before `count -= input;` prevents unsigned integer underflow whenever `input > count`. No other arithmetic operations exist in the contract.
+- **Normal behavior preserved:** The first call to `run` still initializes `initialized = 1` and returns early regardless of `input`, and subsequent calls with `input <= count` (such as `0` or `1` when `count == 1`) succeed as before.
+- **Compatibility:** `require(bool, string)` is supported in Solidity `^0.4.23` (introduced in `0.4.22`), and the contract name, state variable visibility, and function signature are unchanged.
+
+Full fixed contract:
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxOneFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            initialized = 1;
+            return;
+        }
+
+        require(input <= count, "Integer underflow");
+        count -= input;
+    }
+}
+```

@@ -1,0 +1,34 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.2;
+
+contract SimpleDAO {
+mapping (address => uint) public credit;
+
+function donate(address to) payable {
+credit[to] += msg.value;
+}
+
+function withdraw(uint amount) {
+if (credit[msg.sender]>= amount) {
+
+bool res = msg.sender.call.value(amount)();
+credit[msg.sender]-=amount;
+}
+}
+
+function queryCredit(address to) returns (uint){
+return credit[to];
+}
+}"
+Errors:
+- Reentrancy in SimpleDAO.withdraw(uint256) (shared/reentrancy/simple_dao.sol#16-22):
+	External calls:
+	- res = msg.sender.call.value(amount)() (shared/reentrancy/simple_dao.sol#19)
+	State variables written after the call(s):
+	- credit[msg.sender] -= amount (shared/reentrancy/simple_dao.sol#20)
+	SimpleDAO.credit (shared/reentrancy/simple_dao.sol#10) can be used in cross function reentrancies:
+	- SimpleDAO.credit (shared/reentrancy/simple_dao.sol#10)
+	- SimpleDAO.donate(address) (shared/reentrancy/simple_dao.sol#12-14)
+	- SimpleDAO.queryCredit(address) (shared/reentrancy/simple_dao.sol#24-26)
+	- SimpleDAO.withdraw(uint256) (shared/reentrancy/simple_dao.sol#16-22)
+

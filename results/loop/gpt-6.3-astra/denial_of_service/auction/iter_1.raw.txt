@@ -1,0 +1,39 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract DosAuction {
+    address public currentFrontrunner;
+    uint public currentBid;
+
+    mapping(address => uint) public pendingReturns;
+
+    function bid() public payable {
+        require(msg.value > currentBid);
+
+        address previousBidder = currentFrontrunner;
+        uint previousBid = currentBid;
+
+        currentFrontrunner = msg.sender;
+        currentBid = msg.value;
+
+        if (previousBidder != address(0)) {
+            if (!previousBidder.send(previousBid)) {
+                pendingReturns[previousBidder] += previousBid;
+            }
+        }
+    }
+
+    function withdraw() public {
+        uint amount = pendingReturns[msg.sender];
+        require(amount > 0);
+
+        pendingReturns[msg.sender] = 0;
+
+        msg.sender.transfer(amount);
+    }
+}
+```
+
+The fix preserves immediate refunds for honest bidders while recording failed refunds in `pendingReturns`. A recipient that rejects Ether can no longer block subsequent bids.
+
+The public interface and existing preconditions remain unchanged. The supplied functional checks should pass. The exploit test was not included, so its exact outcome cannot be verified.

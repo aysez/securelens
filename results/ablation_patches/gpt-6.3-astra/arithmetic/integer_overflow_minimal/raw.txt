@@ -1,0 +1,14 @@
+The current patch is correct. The `require(input <= count)` check prevents unsigned integer underflow while preserving all valid subtraction operations and the original public interface.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowMinimal {
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        require(input <= count);
+        count -= input;
+    }
+}
+```

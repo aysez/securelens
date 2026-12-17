@@ -1,0 +1,63 @@
+The contract is vulnerable to **integer overflow and underflow** because Solidity `^0.4.23` does not perform automatic arithmetic bounds checking.
+
+To fix this, use a `SafeMath` library that validates addition, subtraction, and multiplication with `require` checks before returning results:
+
+```solidity
+pragma solidity ^0.4.23;
+
+library SafeMath {
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a, "Addition overflow");
+        return c;
+    }
+
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b <= a, "Subtraction underflow");
+        return a - b;
+    }
+
+    function mul(uint256 a, uint256 b) internal pure returns (uint256) {
+        if (a == 0) {
+            return 0;
+        }
+        uint256 c = a * b;
+        require(c / a == b, "Multiplication overflow");
+        return c;
+    }
+}
+
+contract IntegerOverflowSingleTransaction {
+    using SafeMath for uint256;
+
+    uint public count = 1;
+
+    function overflowaddtostate(uint256 input) public {
+        count = count.add(input);
+    }
+
+    function overflowmultostate(uint256 input) public {
+        count = count.mul(input);
+    }
+
+    function underflowtostate(uint256 input) public {
+        count = count.sub(input);
+    }
+
+    function overflowlocalonly(uint256 input) public {
+        uint res = count.add(input);
+    }
+
+    function overflowmulocalonly(uint256 input) public {
+        uint res = count.mul(input);
+    }
+
+    function underflowlocalonly(uint256 input) public {
+        uint res = count.sub(input);
+    }
+}
+```
+
+### Summary of Fixes
+- Added an inline `SafeMath` library with overflow/underflow checks for `add`, `sub`, and `mul`.
+- Replaced raw `+`, `-`, and `*` operations in both state-modifying and local-only functions with `SafeMath` calls so transactions revert on overflow or underflow. (Alternatively, upgrading to Solidity `^0.8.0` provides built-in checked arithmetic by default.)

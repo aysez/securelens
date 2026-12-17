@@ -1,0 +1,27 @@
+{
+  "contract": "0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4",
+  "model": "gemini-4-neon-medium",
+  "tests_from": "claude-opus-5-5",
+  "llm_calls": 1,
+  "test_tries": 0,
+  "iterations": 1,
+  "tests_valid": true,
+  "history": [
+    {
+      "iter": 0,
+      "status": "ran",
+      "func_ok": false,
+      "exploit_ok": false,
+      "llm_pass": false
+    },
+    {
+      "iter": 1,
+      "status": "ran",
+      "func_ok": true,
+      "exploit_ok": false,
+      "llm_pass": true
+    }
+  ],
+  "llm_pass_final": true,
+  "seconds": 26.5
+}

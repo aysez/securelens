@@ -1,0 +1,69 @@
+Here's the fix for the integer overflow vulnerability in `buy`.
+
+**Vulnerability:** In `buy()`, `numTokens * PRICE_PER_TOKEN` can overflow `uint256`. An attacker can pick a huge `numTokens` so the product wraps around to a tiny value. They pay a few wei but get an enormous token balance, then call `sell()` to drain the contract's ether. `balanceOf[msg.sender] += numTokens` can also overflow.
+
+**Fix:** Use overflow-checked arithmetic (SafeMath-style) for the multiplication and additions.
+
+```solidity
+pragma solidity ^0.4.21;
+
+library SafeMath {
+    function mul(uint256 a, uint256 b) internal pure returns (uint256) {
+        if (a == 0) {
+            return 0;
+        }
+        uint256 c = a * b;
+        require(c / a == b);
+        return c;
+    }
+
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b <= a);
+        return a - b;
+    }
+
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a);
+        return c;
+    }
+}
+
+contract TokenSaleChallenge {
+    using SafeMath for uint256;
+
+    mapping(address => uint256) public balanceOf;
+    uint256 constant PRICE_PER_TOKEN = 1 ether;
+
+    function TokenSaleChallenge(address _player) public payable {
+        require(msg.value == 1 ether);
+    }
+
+    function isComplete() public view returns (bool) {
+        return address(this).balance < 1 ether;
+    }
+
+    function buy(uint256 numTokens) public payable {
+        // Reverts on overflow instead of wrapping around
+        require(msg.value == numTokens.mul(PRICE_PER_TOKEN));
+
+        balanceOf[msg.sender] = balanceOf[msg.sender].add(numTokens);
+    }
+
+    function sell(uint256 numTokens) public {
+        require(balanceOf[msg.sender] >= numTokens);
+
+        // Effects before interaction (checks-effects-interactions)
+        balanceOf[msg.sender] = balanceOf[msg.sender].sub(numTokens);
+
+        msg.sender.transfer(numTokens.mul(PRICE_PER_TOKEN));
+    }
+}
+```
+
+**What changed:**
+1. **`buy()`**: `numTokens.mul(PRICE_PER_TOKEN)` reverts if the multiplication overflows, so the cost can't be wrapped down to a few wei.
+2. **`buy()`**: `balanceOf[...].add(numTokens)` reverts if the balance would overflow.
+3. **`sell()`**: Uses checked `sub` and `mul` as well. The balance is still updated before `transfer`, following checks-effects-interactions.
+
+If you can upgrade the compiler, Solidity `^0.8.0` checks for overflow automatically and reverts. That makes the SafeMath library unnecessary, though you'd need to change the constructor to the `constructor(...)` syntax.

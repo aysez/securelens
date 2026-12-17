@@ -1,0 +1,179 @@
+Here's the fixed contract. The main fix moves the balance deduction **before** the external call (Checks-Effects-Interactions) and adds a reentrancy guard. It also restricts the setup functions to the owner and keeps the log from being spammed with zero-value entries.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PENNY_BY_PENNY
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    bool private locked;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PENNY_BY_PENNY()
+    public
+    {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Put(uint _lockTime)
+    public
+    payable
+    nonReentrant
+    {
+        _put(msg.sender, msg.value, _lockTime);
+    }
+
+    function _put(address _sender, uint _value, uint _lockTime)
+    internal
+    {
+        require(_value > 0);
+        Holder storage acc = Acc[_sender];
+        require(acc.balance + _value >= acc.balance);      // overflow check
+        acc.balance += _value;
+        require(now + _lockTime >= now);                   // overflow check
+        if (now + _lockTime > acc.unlockTime) acc.unlockTime = now + _lockTime;
+        Log.AddMessage(_sender, _value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(_am > 0);
+        require(acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external interaction
+        acc.balance -= _am;
+
+        // Interaction
+        msg.sender.transfer(_am);   // reverts on failure, forwards only 2300 gas
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        require(!locked);
+        _put(msg.sender, msg.value, 0);
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public writer;
+
+    function LogFile(address _writer)
+    public
+    {
+        writer = _writer;
+    }
+
+    modifier onlyWriter()
+    {
+        require(msg.sender == writer);
+        _;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyWriter
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What changed and why
+
+**1. Reentrancy in `Collect` (critical)**
+- **Before:** `msg.sender.call.value(_am)()` ran first and `acc.balance -= _am` ran after. An attacker's fallback could re-enter `Collect` and withdraw repeatedly before the balance went down.
+- **After:**
+  - The balance is reduced **before** sending Ether (Checks-Effects-Interactions).
+  - `transfer` is used instead of `call.value()`. It forwards only 2300 gas and reverts on failure, so there is no silent failure and no meaningful reentry.
+  - A `nonReentrant` mutex guards `Put`, `Collect` and the fallback. This also blocks the cross-function reentrancy through `Acc` that the analyzer reported.
+  - `Collect` is no longer `payable`, since it should never receive Ether.
+
+**2. Unrestricted `History.push` in `LogFile`**
+- **Before:** anyone could call `AddMessage` and grow `History` without limit. They could also inject fake log entries, which honeypots of this kind use to mislead victims.
+- **After:** only the authorized `writer` (the bank contract) can append. `Put` also requires `msg.value > 0`, so zero-value calls can't spam the log.
+
+**3. Setup functions open to anyone (`SetMinSum`, `SetLogFile`, `Initialized`)**
+- Before initialization, anyone could change `MinSum` or point `Log` at a malicious contract. A malicious log contract can revert on `"Collect"` and lock withdrawals, which is a known honeypot trick. These functions are now `onlyOwner`.
+
+**4. Minor hardening**
+- Replaced deprecated `throw` with `require`.
+- Replaced `var` with explicit `Holder storage`.
+- Added overflow checks on the balance and on `now + _lockTime`.
+
+**Deployment order:** deploy `PENNY_BY_PENNY`, then deploy `LogFile` with the bank's address as `_writer`. Next call `SetLogFile` and `SetMinSum`, and finally call `Initialized()`.

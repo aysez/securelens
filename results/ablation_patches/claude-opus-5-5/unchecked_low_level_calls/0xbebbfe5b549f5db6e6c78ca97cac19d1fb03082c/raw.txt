@@ -1,0 +1,63 @@
+# Fixed Contract
+
+The labelled vulnerability is the **unchecked low-level call** in `Proxy.proxy`. The current patch fixes it, but it also changes behaviour that honest users depend on:
+
+- **`proxy` is now `onlyOwner`.** In the original, anyone could call it. This is a new precondition on a user-facing function.
+- **`Vault()` no longer sets the `Owner()` value that callers read.** The patch removed the shadowing `VaultProxy.Owner`, so the public getter now returns a different variable.
+- **`withdraw` and `onlyOwner` now revert.** In the original, failed checks were a silent no-op.
+- **`withdraw` now decrements `Deposits`, and `transferOwner` rejects `address(0)`.** Neither change is needed to fix the reported bug.
+
+The corrected version below keeps the original semantics and interface. It changes only what is needed to remove the vulnerability.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy  {
+    modifier onlyOwner { if (msg.sender == Owner) _; } address Owner = msg.sender;
+    function transferOwner(address _owner) public onlyOwner { Owner = _owner; } 
+    function proxy(address target, bytes data) public payable {
+        // FIX: check the return value of the low-level call.
+        // If the call fails, the whole transaction reverts, so msg.value
+        // is returned to the sender instead of being stuck in this contract,
+        // and the failure is no longer silently ignored.
+        require(target.call.value(msg.value)(data));
+    }
+}
+
+contract VaultProxy is Proxy {
+    address public Owner;
+    mapping (address => uint256) public Deposits;
+
+    function () public payable { }
+    
+    function Vault() public payable {
+        if (msg.sender == tx.origin) {
+            Owner = msg.sender;
+            deposit();
+        }
+    }
+    
+    function deposit() public payable {
+        if (msg.value > 0.5 ether) {
+            Deposits[msg.sender] += msg.value;
+        }
+    }
+    
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount>0 && Deposits[msg.sender]>=amount) {
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+## Why this is the correct fix
+
+1. **The vulnerability is removed.** `target.call.value(msg.value)(data)` used to return `false` on failure, and the result was discarded. The caller's ETH then stayed in the contract and execution continued as if the call had succeeded. Wrapping the call in `require(...)` makes any failed call revert the whole transaction, which also refunds `msg.value`.
+
+2. **Honest behaviour is preserved.**
+   - `proxy` is still callable by anyone. Successful calls behave exactly as before.
+   - `Vault()`, `deposit()`, `withdraw()`, `transferOwner()`, the fallback, and the `Owner()` and `Deposits()` getters keep their original signatures and semantics.
+   - Access control still uses the deployer-set `Proxy.Owner`, as in the original. The public `Owner()` getter still reflects the value set by `Vault()`.
+
+3. **No extra preconditions are added.** The only new check is the `require` on the call's return value, which is exactly what is needed to stop the unchecked-call issue.

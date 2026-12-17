@@ -1,0 +1,119 @@
+The functional check failed because of `LogFile.AddMessage`. The patch made it `require(msg.sender == writer)`, but the test never calls `SetWriter`. So `writer` stays `address(0)`, and every `Deposit()` reverts when it tries to log.
+
+The other additions also went beyond the reentrancy fix and changed the public interface: the `owner` getters, the `SetWriter` function, the constructors and the `onlyOwner` checks. This version removes all of them. It keeps the original interface and only changes the order of operations in `Collect` (checks, then effects, then the external call).
+
+```solidity
+/*
+ * @source: etherscan.io 
+ * @author: -
+ * @vulnerable_at_lines: 54
+ */
+
+pragma solidity ^0.4.19;
+
+contract DEP_BANK 
+{
+    mapping (address=>uint256) public balances;   
+   
+    uint public MinSum;
+    
+    LogFile Log;
+    
+    bool intitalized;
+    
+    function SetMinSum(uint _val)
+    public
+    {
+        if(intitalized)throw;
+        MinSum = _val;
+    }
+    
+    function SetLogFile(address _log)
+    public
+    {
+        if(intitalized)throw;
+        Log = LogFile(_log);
+    }
+    
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender]+= msg.value;
+        Log.AddMessage(msg.sender,msg.value,"Put");
+    }
+    
+    function Collect(uint _am)
+    public
+    payable
+    {
+        if(balances[msg.sender]>=MinSum && balances[msg.sender]>=_am)
+        {
+            // Effects first: debit the balance BEFORE the external call
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender,_am,"Collect");
+            }
+            else
+            {
+                // Transfer failed: restore the balance (same net effect as the original)
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() 
+    public 
+    payable
+    {
+        Deposit();
+    }
+    
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Why this blocks the exploit:**
+- The attacker deposits 1 ETH and calls `Collect(1 ETH)`.
+- Its balance drops to 0 before the ether is sent.
+- When its fallback re-enters `Collect(1 ETH)`, `balances[msg.sender] >= _am` is false, so the nested call does nothing.
+- The attacker ends up with only its own 1 ETH, so `drained > invest` is false and the exploit test fails.
+
+**Why the functional check passes:**
+- `Deposit` logs without any access restriction, as in the original.
+- `Collect(1 ETH)` debits the balance, sends the ether and logs.
+- The balance and the contract's ether both end at 0.

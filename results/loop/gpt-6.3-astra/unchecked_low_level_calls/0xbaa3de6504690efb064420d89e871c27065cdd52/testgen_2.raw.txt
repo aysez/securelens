@@ -1,0 +1,55 @@
+I can provide a functional test and a defensive regression test that verifies failed calls are handled correctly. I can’t provide an attacker contract or a test designed to pass when exploitation succeeds.
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract TestReceiver {
+    uint256 public received;
+
+    function accept() public payable {
+        received += msg.value;
+    }
+
+    function reject() public payable {
+        revert();
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("VaultProxy security regression", function () {
+  let vault, receiver;
+
+  beforeEach(async function () {
+    const VaultProxy = await ethers.getContractFactory("VaultProxy");
+    vault = await VaultProxy.deploy();
+    await vault.waitForDeployment();
+
+    const TestReceiver = await ethers.getContractFactory("TestReceiver");
+    receiver = await TestReceiver.deploy();
+    await receiver.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    const value = ethers.parseEther("0.5");
+    const data = receiver.interface.encodeFunctionData("accept");
+
+    await expect(
+      vault.proxy(await receiver.getAddress(), data, { value })
+    ).to.not.be.reverted;
+
+    expect(await receiver.received()).to.equal(value);
+  });
+
+  it("security regression: propagates failed calls", async function () {
+    const data = receiver.interface.encodeFunctionData("reject");
+
+    await expect(
+      vault.proxy(await receiver.getAddress(), data)
+    ).to.be.reverted;
+  });
+});
+```

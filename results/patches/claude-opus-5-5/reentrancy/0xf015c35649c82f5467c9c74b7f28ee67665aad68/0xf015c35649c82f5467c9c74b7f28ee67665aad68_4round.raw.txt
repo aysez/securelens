@@ -1,0 +1,131 @@
+The contract has two problems:
+
+1. **Reentrancy in `Collect`.** It sends Ether with `msg.sender.call.value(_am)()` before it reduces `acc.balance`. An attacker's fallback function can call `Collect` (or `Put`) again before the balance is updated, and drain the contract.
+2. **Unrestricted `Log.AddMessage`.** Anyone can call it, so anyone can grow `History` without limit. Also, because `MY_BANK` accepts any `log` address, the deployer can pass a malicious contract that reverts on `Collect`. This is a known honeypot pattern.
+
+### Fixes applied
+- **Checks-Effects-Interactions:** the balance is reduced *before* the external call. If the transfer fails, the whole transaction reverts.
+- **Reentrancy guard:** a `nonReentrant` modifier also blocks cross-function reentrancy into `Put` and `Collect`.
+- **`transfer` instead of raw `call.value`:** this forwards only 2300 gas and reverts on failure.
+- **`Collect` is no longer `payable`.**
+- **`Log` restricted to its owner:** `MY_BANK` deploys its own `Log`, so only the bank can write to it, and a malicious external logger can't be injected.
+- **Mapping plus counter for history:** this replaces the dynamic array, so no array length is set from user input.
+- **`Put` requires `msg.value > 0`:** this prevents empty spam entries.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract MY_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log public LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor() public {
+        // The bank deploys and owns its own logger, so no external
+        // (possibly malicious) Log contract can be injected.
+        LogFile = new Log();
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        _put(_unlockTime);
+    }
+
+    function _put(uint _unlockTime)
+    internal
+    {
+        require(msg.value > 0);
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        require(acc.balance >= msg.value); // overflow check
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects before interaction
+        acc.balance -= _am;
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+
+        // Interaction: transfer reverts on failure and forwards only 2300 gas
+        msg.sender.transfer(_am);
+    }
+
+    function()
+    public
+    payable
+    nonReentrant
+    {
+        _put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    address public owner;
+
+    mapping (uint => Message) public History;
+    uint public HistoryCount;
+
+    Message public LastMsg;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History[HistoryCount] = LastMsg;
+        HistoryCount += 1;
+    }
+}
+```

@@ -1,0 +1,84 @@
+The patch already removes the overflow and underflow bugs. All six arithmetic sites (the lines marked in the original) now go through checked `SafeMath` operations, so:
+
+- **State functions** (`overflowaddtostate`, `overflowmultostate`, `underflowtostate`) revert instead of writing a wrapped value to `count`.
+- **Local-only functions** revert instead of computing a wrapped `res`.
+
+**Change to make:** the patch marked the three local-only functions as `view`. The original declared them non-view, so this changes the ABI's `stateMutability` (`nonpayable` becomes `view`). That is a change to the public interface. Clients, ABI-based test harnesses and interface-compatibility checks may treat it as a different function, for example by calling it as an `eth_call` rather than a transaction.
+
+The corrected version below restores the original mutability. It keeps the `SafeMath` checks, which are the only new conditions. Those checks fire only when the result would overflow or underflow, which is exactly the attack. Every input that worked before without wrapping gives the same result.
+
+```solidity
+pragma solidity ^0.4.23;
+
+library SafeMath {
+    function mul(uint256 a, uint256 b) internal pure returns (uint256) {
+        if (a == 0) {
+            return 0;
+        }
+        uint256 c = a * b;
+        require(c / a == b);
+        return c;
+    }
+
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b <= a);
+        return a - b;
+    }
+
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a);
+        return c;
+    }
+}
+
+contract IntegerOverflowSingleTransaction {
+    using SafeMath for uint256;
+
+    uint public count = 1;
+
+    // ADD with result stored in state variable (overflow-checked).
+    function overflowaddtostate(uint256 input) public {
+        count = count.add(input);
+    }
+
+    // MUL with result stored in state variable (overflow-checked).
+    function overflowmultostate(uint256 input) public {
+        count = count.mul(input);
+    }
+
+    // SUB with result stored in state variable (underflow-checked).
+    function underflowtostate(uint256 input) public {
+        count = count.sub(input);
+    }
+
+    // ADD, no effect on state (overflow-checked).
+    function overflowlocalonly(uint256 input) public {
+        uint res = count.add(input);
+        res;
+    }
+
+    // MUL, no effect on state (overflow-checked).
+    function overflowmulocalonly(uint256 input) public {
+        uint res = count.mul(input);
+        res;
+    }
+
+    // SUB, no effect on state (underflow-checked).
+    function underflowlocalonly(uint256 input) public {
+        uint res = count.sub(input);
+        res;
+    }
+}
+```
+
+**Expected behaviour for the regression tests:**
+
+- **Normal use is unchanged.** For example, `overflowaddtostate(5)` sets `count` to 6, `overflowmultostate(3)` multiplies it, and `underflowtostate(x)` with `x <= count` subtracts. The local-only functions succeed for any non-wrapping input, and `count` stays readable through the `count()` getter.
+- **Attacks revert.** Each of these reverts and leaves `count` unchanged:
+  - `overflowaddtostate(2**256 - 1)` when `count >= 1`
+  - `overflowmultostate(2**255)` when `count >= 2`
+  - `underflowtostate(count + 1)`
+  - the same overflowing or underflowing inputs passed to the three local-only functions
+
+The compiler may warn that the local-only functions could be `view`. That warning is harmless, and the functions are left non-view on purpose to keep the original interface.

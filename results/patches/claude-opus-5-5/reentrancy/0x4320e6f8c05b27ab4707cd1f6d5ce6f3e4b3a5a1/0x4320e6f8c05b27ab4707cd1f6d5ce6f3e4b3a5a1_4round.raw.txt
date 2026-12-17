@@ -1,0 +1,136 @@
+The core bug is **reentrancy in `Collect`**. The contract sends Ether with `msg.sender.call.value(_am)()` *before* it reduces the caller's balance. A malicious contract can re-enter `Collect` from its fallback function and withdraw repeatedly against the same balance.
+
+There are also some secondary problems:
+
+- **Anyone can configure the contract.** Any address can call `SetMinSum`, `SetLogFile` and `Initialized`. That means anyone can swap in a malicious `LogFile` or lock the settings.
+- **Anyone can write to the log.** Any address can call `LogFile.AddMessage` and grow `History` without limit.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ACCURAL_DEPOSIT
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function ACCURAL_DEPOSIT() public {
+        owner = msg.sender;
+        Log = new LogFile();          // log owned/controlled by this contract
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]); // overflow check
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    function LogFile() public {
+        owner = msg.sender;           // the deposit contract that created it
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time   = now;
+        LastMsg.Val    = _val;
+        LastMsg.Data   = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What changed
+
+1. **Reentrancy fixed.** `Collect` now follows the checks-effects-interactions pattern. The balance is reduced before any Ether is sent.
+2. **Safer transfer.** `call.value()` is replaced with `transfer()`. It forwards only 2300 gas, which blocks re-entry, and it reverts on failure. If the transfer reverts, the balance deduction is rolled back automatically. `Collect` is also no longer `payable`.
+3. **Access control.** `SetMinSum`, `SetLogFile` and `Initialized` are now `onlyOwner`. An attacker can no longer substitute a malicious log contract or freeze the configuration.
+4. **Log contract.** The log is now created by the deposit contract instead of using a hard-coded, unverified external address. `AddMessage` is restricted to its owner, which is the deposit contract. Arbitrary users can no longer push entries to `History`; it grows only through real deposits and withdrawals.
+5. **Overflow check.** `Deposit` now checks for overflow, since Solidity 0.4.x has no built-in overflow protection.

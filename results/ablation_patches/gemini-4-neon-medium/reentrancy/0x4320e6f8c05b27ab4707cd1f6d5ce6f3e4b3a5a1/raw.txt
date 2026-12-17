@@ -1,0 +1,105 @@
+### Review of the Current Patched Version
+
+1. **`LogFile` interface change**: Replacing `Message[] public History;` with `mapping (uint => Message) public History;` and adding `uint public HistoryLength;` alters `LogFile`'s public interface and out-of-bounds access behavior even though `LogFile` is not vulnerable. `LogFile` should remain unchanged.
+2. **Use of `transfer` in `Collect`**: Replacing `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)` forwards only 2300 gas, which can break honest smart-contract callers whose fallback functions require more gas. It also reverts on failed transfer instead of preserving the original non-reverting `if (call)` behavior.
+3. **Reentrancy fix**: Applying Checks-Effects-Interactions (updating `balances[msg.sender]` before the external call, and restoring it if the call returns `false`) together with a private reentrancy guard on `Collect` prevents reentrancy while keeping full compatibility with honest EOA and contract callers.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ACCURAL_DEPOSIT
+{
+    mapping (address=>uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+
+    bool intitalized;
+    bool private locked;
+
+    function SetMinSum(uint _val)
+    public
+    {
+        if(intitalized)revert();
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        if(intitalized)revert();
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender]+= msg.value;
+        Log.AddMessage(msg.sender,msg.value,"Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    {
+        require(!locked);
+        locked = true;
+        if(balances[msg.sender]>=MinSum && balances[msg.sender]>=_am)
+        {
+            balances[msg.sender]-=_am;
+            if(msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender,_am,"Collect");
+            }
+            else
+            {
+                balances[msg.sender]+=_am;
+            }
+        }
+        locked = false;
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

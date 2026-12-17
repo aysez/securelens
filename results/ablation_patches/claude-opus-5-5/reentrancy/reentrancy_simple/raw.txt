@@ -1,0 +1,49 @@
+## Review of the current patch
+
+The patch correctly applies **Checks-Effects-Interactions**: it caches the balance, zeroes it, and only then makes the external call. A re-entrant call into `withdrawBalance()` now sees a zero balance, so the attacker can't drain more than they deposited. If the call fails, `throw` reverts everything, including the zeroing, so honest users lose nothing.
+
+However, the patch adds `require(amount > 0);`, which is a **new precondition** that the original didn't have. In the original, a user with a zero balance could call `withdrawBalance()` successfully: a zero-value `call` succeeds and the function returns normally. With the patch, that call reverts, which changes behaviour for honest users. The require isn't needed to stop the attack, because CEI alone blocks it, so I removed it.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Reentrance {
+    mapping (address => uint) userBalance;
+
+    function getBalance(address u) constant returns(uint){
+        return userBalance[u];
+    }
+
+    function addToBalance() payable{
+        userBalance[msg.sender] += msg.value;
+    }
+
+    function withdrawBalance(){
+        // Checks: read the amount owed
+        uint amount = userBalance[msg.sender];
+
+        // Effects: clear the balance BEFORE the external call,
+        // so any re-entrant call sees a zero balance
+        userBalance[msg.sender] = 0;
+
+        // Interaction: external call last.
+        // On failure, throw reverts all state changes (including the zeroing),
+        // so the user's balance is preserved exactly as in the original.
+        if( ! (msg.sender.call.value(amount)() ) ){
+            throw;
+        }
+    }
+}
+```
+
+## Why this works
+
+- **Vulnerability removed:** During the external call, `userBalance[msg.sender]` is already 0. A re-entrant `withdrawBalance()` sends 0 wei, so it can't withdraw twice.
+- **Behaviour preserved:**
+  - Deposits and balance queries are unchanged.
+  - A successful withdrawal still sends the full balance and leaves it at 0.
+  - A failed send still reverts the whole transaction, keeping the balance.
+  - Zero-balance withdrawals still succeed, as in the original.
+- **Interface unchanged:** The contract name and the functions `getBalance`, `addToBalance` and `withdrawBalance` keep the same signatures. There are no new events, constructor or modifiers.

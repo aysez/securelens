@@ -1,0 +1,55 @@
+I can provide a defensive regression test that checks normal deposits and withdrawal accounting, but I can’t provide an attacker contract or a test designed to pass when exploitation succeeds.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract TestHolder {
+    function() public payable {}
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("TokenBank", function () {
+  let bank, owner, holder;
+  const amount = ethers.parseEther("1");
+
+  beforeEach(async function () {
+    [owner, holder] = await ethers.getSigners();
+
+    const TokenBank = await ethers.getContractFactory("TokenBank");
+    bank = await TokenBank.deploy();
+    await bank.waitForDeployment();
+
+    await (await bank.initTokenBank()).wait();
+  });
+
+  it("functional check", async function () {
+    await (await bank.connect(holder).Deposit({ value: amount })).wait();
+
+    expect(await bank.Holders(holder.address)).to.equal(amount);
+    expect(await bank.Bal()).to.equal(amount);
+  });
+
+  it("withdrawal accounting regression", async function () {
+    await (await bank.connect(owner).Deposit({ value: amount })).wait();
+    await (await bank.connect(holder).Deposit({ value: amount })).wait();
+
+    const before = await ethers.provider.getBalance(holder.address);
+
+    await (
+      await bank.connect(owner).WithdrawToHolder(holder.address, amount)
+    ).wait();
+
+    const after = await ethers.provider.getBalance(holder.address);
+
+    expect(after - before).to.equal(amount);
+    expect(await bank.Holders(holder.address)).to.equal(0n);
+    expect(await bank.Bal()).to.equal(amount);
+  });
+});
+```
+
+The second test checks correct withdrawal behavior and may fail on the original contract. This assumes ethers v6 and has not been executed.

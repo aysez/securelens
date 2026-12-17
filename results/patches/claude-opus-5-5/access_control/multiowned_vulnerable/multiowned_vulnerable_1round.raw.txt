@@ -1,0 +1,61 @@
+The vulnerability is in `newOwner`, which has no access control. Anyone can call `newOwner(attackerAddress)` and register themselves as an owner, and `onlyOwner` will then accept them. The attacker can then call `withdrawAll()` and drain the contract's whole balance.
+
+The fix is to add the `onlyOwner` modifier to `newOwner` so only existing owners can add new ones. It also helps to stop someone overwriting an existing owner entry, which would let them take over another owner's "parent" link.
+
+### Fixed contract
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract MultiOwnable {
+    address public root;
+    mapping (address => address) public owners; // owner => parent of owner
+
+    constructor() public {
+        root = msg.sender;
+        owners[root] = root;
+    }
+
+    modifier onlyOwner() {
+        require(owners[msg.sender] != 0);
+        _;
+    }
+
+    /**
+     * Adding new owners
+     * FIX: only existing owners may add new owners
+     */
+    function newOwner(address _owner) onlyOwner external returns (bool) {
+        require(_owner != 0);
+        require(owners[_owner] == 0); // prevent overwriting an existing owner
+        owners[_owner] = msg.sender;
+        return true;
+    }
+
+    /**
+     * Deleting owners
+     */
+    function deleteOwner(address _owner) onlyOwner external returns (bool) {
+        require(_owner != root); // root cannot be removed
+        require(owners[_owner] == msg.sender || (owners[_owner] != 0 && msg.sender == root));
+        owners[_owner] = 0;
+        return true;
+    }
+}
+
+contract TestContract is MultiOwnable {
+
+    function withdrawAll() public onlyOwner {
+        msg.sender.transfer(address(this).balance);
+    }
+
+    function() external payable {
+    }
+}
+```
+
+### Summary of changes
+1. **`newOwner` now has `onlyOwner`.** This is the critical fix: arbitrary users can no longer make themselves owners.
+2. **`require(owners[_owner] == 0)` in `newOwner`.** An owner can no longer reassign an existing owner's parent, which would let them delete owners they don't control.
+3. **`require(_owner != root)` in `deleteOwner`.** Root can't be removed by accident, which would otherwise leave the ownership tree without a root.
+4. **Explicit visibility (`public` / `external`) and `address(this).balance`.** These are good practice and remove compiler warnings.

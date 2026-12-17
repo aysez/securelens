@@ -1,0 +1,23 @@
+contract,patch,status,seconds,detail
+auction,auction_1round.sol,functional_fail,2.2,"[{""title"": ""exploit denial of service vulnerability"", ""file"": ""denial_of_service/auction_test.js"", ""contractFile"": ""denial_of_service/auction.sol"", ""state"": ""failed"", ""error"": ""Expected transaction to be reverted"", ""stack"": ""AssertionError: Expected transaction to be reverted\n    at Context.<anonymous> (test/denial_of_service/auction_test.js:55:5)""}]"
+dos_address,dos_address_1round.sol,mitigated,1.6,"[{""title"": ""exploit denial of service vulnerability"", ""file"": ""denial_of_service/dos_address_test.js"", ""contractFile"": ""denial_of_service/dos_address.sol"", ""state"": ""failed"", ""error"": ""Expected transaction to be reverted"", ""stack"": ""AssertionError: Expected transaction to be reverted\n    at Context.<anonymous> (test/denial_of_service/dos_address_test.js:39:5)""}]"
+dos_number,dos_number_1round.sol,functional_fail,1.4,"[{""title"": ""exploit denial of service vulnerability"", ""file"": ""denial_of_service/dos_number_test.js"", ""contractFile"": ""denial_of_service/dos_number.sol"", ""state"": ""failed"", ""error"": ""VM Exception while processing transaction: reverted with reason string 'Batch size exceeds limit'"", ""stack"": ""Error: VM Exception while processing transaction: reverted with reason string 'Batch size exceeds limit'\n    at <UnrecognizedContract>.<unknown> (0x5fbdb2315678afecb367f032d93f642f64180aa3)\n    at EdrProviderWrapper.request (/deps/node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:446:41)\n    at HardhatEthersSigner.sendTransaction (/deps/node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:125:18)\n    at send (/deps/node_modules/ethers/src.ts/contract/contract.ts:313:20)\n    at Proxy.insertNnumbers (/deps/node_modules/ethers/src.ts/contract/contract.ts:352:16)\n    at Context.<anonymous> (test/denial_of_service/dos_number_test.js:37:7)""}]"
+dos_simple,dos_simple_1round.sol,compile_fail,0.8,"
+
+contracts/denial_of_service/dos_simple_attack.sol:16:13: TypeError: Wrong argument count for function call: 0 arguments given but expected 1.
+            target.ifillArray();
+            ^-----------------^
+
+Error HH600: Compilation failed
+HardhatError: HH600: Compilation failed
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:499:15)
+    at processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at OverriddenTaskDefinition._action (/deps/node_modules/@typechain/hardhat/src/index.ts:28:30)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1424:63)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1504:7)
+"

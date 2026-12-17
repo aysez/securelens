@@ -1,0 +1,129 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract WALLET
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor() public {
+        // The wallet deploys its own Log, so it is the only authorized writer.
+        LogFile = new Log();
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance + msg.value >= acc.balance); // overflow check
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+
+        // Interaction: transfer forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+# What Was Fixed
+
+**1. Reentrancy in `Collect` (main vulnerability)**
+- **Before:** The contract sent the Ether with `msg.sender.call.value(_am)()`. That call forwards all remaining gas. The balance was only reduced afterward. An attacker's fallback function could call `Collect` again and again before its balance went down, draining the contract.
+- **After:**
+  - The code follows the Checks-Effects-Interactions pattern. It checks the conditions with `require`, then reduces the balance, and only then makes the external call.
+  - It uses `transfer`, which forwards only 2300 gas and reverts if the payment fails, so the balance deduction is rolled back.
+  - A `nonReentrant` mutex is added to `Collect` and `Put`. This also blocks cross-function reentrancy through the shared `Acc` mapping.
+- `Collect` is no longer `payable`, so Ether can't be sent to it by accident.
+
+**2. Unrestricted growth of `Log.History`**
+- **Before:** Anyone could call `AddMessage` and push items onto `History` without limit.
+- **After:** `Log` has an `owner`, and `AddMessage` is marked `onlyOwner`.
+- `WALLET` now deploys its own `Log` in its constructor, so only the wallet can write entries.
+- This also closes a known honeypot trick. Previously the log address was passed in from outside, so it could point to a malicious contract that pretends to be a `Log` and reverts or misbehaves.
+
+**3. Other hardening**
+- An overflow check was added to `Put`, since 0.4.x has no built-in overflow protection.
+- `var` was replaced with explicit `Holder storage`.
+- The old-style constructor `function WALLET(...)` was replaced with the `constructor` keyword.

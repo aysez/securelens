@@ -1,0 +1,107 @@
+# Fixed `PrivateBank` and `Log` Contracts
+
+## Vulnerabilities Found
+
+1. **Reentrancy in `CashOut`.** The contract sends Ether with `msg.sender.call.value(_am)()` and only reduces the balance afterwards. An attacker's fallback function can call `CashOut` again before its balance changes, and drain the contract.
+2. **Anyone can grow the `History` array.** `Log.AddMessage` is `public` with no access control. Anyone can call it directly to forge log entries or make `History` grow without limit.
+3. **The `Log` address comes from the deployer.** The constructor accepts any address and casts it to `Log`. This is a known honeypot pattern: the deployer can pass in a malicious contract that reverts withdrawals for everyone except themselves.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    address public owner;
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    event LogMessage(address indexed sender, uint val, string data, uint time);
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender;   // the PrivateBank that deploys this Log
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time   = now;
+        LastMsg.Val    = _val;
+        LastMsg.Data   = _data;
+        History.push(LastMsg);
+        LogMessage(_adr, _val, _data, now);
+    }
+}
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log public TransferLog;
+
+    function PrivateBank() public
+    {
+        // Deploy our own trusted Log instead of trusting an arbitrary address
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value >= MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+```
+
+## Summary of Changes
+
+| Issue | Fix |
+|---|---|
+| Reentrancy in `CashOut` | The balance is reduced **before** Ether is sent (Checks-Effects-Interactions). `call.value()` is replaced by `transfer()`, which forwards only 2300 gas and reverts on failure. |
+| Anyone can grow `History` | `AddMessage` is now `onlyOwner`, so only the `PrivateBank` that created the `Log` can append entries. |
+| Untrusted `Log` address | `PrivateBank` deploys its own `Log` with `new Log()` instead of accepting an external address. |
+| Silent failures | `if` checks are replaced with `require`. A deposit below the minimum now reverts instead of keeping the Ether without crediting the sender. |
+| Visibility | All functions are explicitly marked `public`. |
+
+**Optional further hardening:** you can remove the `History` storage array entirely and keep only the `LogMessage` event. Events are much cheaper and avoid unbounded storage growth. That is the usual way to keep an audit log on-chain.

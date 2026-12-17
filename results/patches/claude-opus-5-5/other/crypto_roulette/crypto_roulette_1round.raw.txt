@@ -1,0 +1,119 @@
+# Fixed CryptoRoulette Contract
+
+## What was wrong
+
+| # | Issue | Impact | Fix |
+|---|-------|--------|-----|
+| 1 | **Uninitialized storage pointer** (`Game game;`) | In Solidity 0.4.x, an uninitialized local struct points to storage slot 0. Writing `game.player` and `game.number` overwrote `secretNumber` and `lastPlayed`. The attacker effectively set the secret number to their own guess, so the contract was drainable. | Removed the storage pointer. Bets now go into a `mapping`. |
+| 2 | **Weak PRNG** (`now`, `blockhash(block.number-1)`) | Both values are known when the transaction runs. An attacker contract could compute `secretNumber` and win every time. | Commit-reveal against a **future** block: the bet is placed in block N and settled using `blockhash(N+1)`, which is unknown when the bet is placed. |
+| 3 | **Unbounded, user-grown array** (`gamesPlayed.push`) | The array grows forever with every bet, and the history serves no on-chain purpose. | Replaced with one bet per player in a mapping, plus events for history. |
+| 4 | **Strict equality on a predictable value** | `number == secretNumber` could be targeted because the secret was known or overwritable. | The comparison now uses an unpredictable value derived from a future blockhash and the player address. |
+| 5 | Logic bug: `number <= 10` while the secret is `1..20` | Half of the outcomes were impossible to bet on, and `0` was allowed. | Input is validated as `1..20`. |
+| 6 | `kill()` could destroy pending bets | The owner could selfdestruct while players had unresolved bets. | `kill()` requires `pendingBets == 0`. |
+
+## Fixed code
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract CryptoRoulette {
+
+    uint256 public constant MAX_NUMBER = 20;
+    uint256 public constant BET_PRICE  = 0.1 ether;
+
+    address public ownerAddr;
+    uint256 public lastPlayed;
+    uint256 public pendingBets;
+
+    struct Bet {
+        uint256 number;
+        uint256 targetBlock; // 0 == no active bet
+    }
+
+    // One active bet per player; no unbounded array
+    mapping(address => Bet) public bets;
+
+    event BetPlaced(address indexed player, uint256 number, uint256 targetBlock);
+    event BetSettled(
+        address indexed player,
+        uint256 number,
+        uint256 winningNumber,
+        bool won,
+        uint256 payout
+    );
+    event BetExpired(address indexed player, uint256 number);
+
+    modifier onlyOwner() {
+        require(msg.sender == ownerAddr);
+        _;
+    }
+
+    constructor() public {
+        ownerAddr = msg.sender;
+    }
+
+    /// Step 1: commit to a number. The outcome depends on a FUTURE block hash.
+    function play(uint256 number) external payable {
+        require(msg.value == BET_PRICE);
+        require(number >= 1 && number <= MAX_NUMBER);
+        require(bets[msg.sender].targetBlock == 0); // one bet at a time
+
+        uint256 target = block.number + 1;
+        bets[msg.sender] = Bet({ number: number, targetBlock: target });   // explicit, in mapping
+        pendingBets += 1;
+        lastPlayed = now;
+
+        emit BetPlaced(msg.sender, number, target);
+    }
+
+    /// Step 2: settle once the target block has been mined (within 256 blocks).
+    function settle() external {
+        Bet memory bet = bets[msg.sender];
+        require(bet.targetBlock != 0);
+        require(block.number > bet.targetBlock);
+
+        // Effects before interactions
+        delete bets[msg.sender];
+        pendingBets -= 1;
+
+        bytes32 hash = blockhash(bet.targetBlock);
+        if (hash == bytes32(0)) {
+            // More than 256 blocks passed: hash unavailable, bet is forfeited.
+            // (Prevents waiting for a favourable outcome.)
+            emit BetExpired(msg.sender, bet.number);
+            return;
+        }
+
+        uint256 winningNumber =
+            (uint256(keccak256(abi.encodePacked(hash, msg.sender))) % MAX_NUMBER) + 1;
+
+        bool won = (bet.number == winningNumber);
+        uint256 payout = 0;
+
+        if (won) {
+            payout = address(this).balance;
+            msg.sender.transfer(payout);
+        }
+
+        emit BetSettled(msg.sender, bet.number, winningNumber, won, payout);
+    }
+
+    function kill() external onlyOwner {
+        require(now > lastPlayed + 1 days);
+        require(pendingBets == 0); // never destroy unresolved bets
+        selfdestruct(ownerAddr);
+    }
+
+    function() external payable { }
+}
+```
+
+## How the new flow works
+
+1. **`play(n)`** records your number and a target block, `block.number + 1`. That block's hash does not exist yet, so neither you nor an attacker contract can compute the result.
+2. **`settle()`** is called after the target block is mined. The winning number is derived from `blockhash(targetBlock)` and the player address.
+3. If you wait more than 256 blocks, the hash is no longer available and the bet is forfeited. This means you can't hold back settlement hoping for a better outcome.
+
+## Production note
+
+A future blockhash still lets block proposers bias results in theory, by withholding a block. That only matters when the pot is worth more than a block reward. For real-value deployments, use a verifiable randomness source such as **Chainlink VRF**, on a modern compiler (`^0.8.x`) that has built-in overflow checks.

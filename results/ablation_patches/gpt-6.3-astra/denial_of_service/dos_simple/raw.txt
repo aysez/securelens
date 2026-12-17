@@ -1,0 +1,24 @@
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosOneFunc {
+
+    address[5] private batchSenders;
+    uint256 private count;
+
+    function ifillArray() public returns (bool) {
+        if (count >= 1500) {
+            count = 0;
+            return false;
+        }
+
+        batchSenders[count / 350] = msg.sender;
+        count += 350;
+        return true;
+    }
+}
+```
+
+Each successful call stores one sender representing 350 identical entries. This preserves the original behavior of five successful calls followed by one reset returning `false`, including the original logical capacity of 1,750 entries.
+
+Both insertion and reset now have constant gas complexity, eliminating the gas-limit denial-of-service vulnerability while preserving the public interface and adding no preconditions.

@@ -1,0 +1,49 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract PredictTheBlockHashChallenge {
+
+    struct Guess {
+        uint256 blockNumber;
+        bytes32 prediction;
+    }
+
+    mapping(address => Guess) private guesses;
+
+    constructor() public payable {
+        require(msg.value == 1 ether);
+    }
+
+    function lockInGuess(bytes32 hash) public payable {
+        require(guesses[msg.sender].blockNumber == 0);
+        require(msg.value == 1 ether);
+        require(hash != bytes32(0));
+
+        guesses[msg.sender] = Guess(block.number + 1, hash);
+    }
+
+    function settle() public {
+        Guess memory userGuess = guesses[msg.sender];
+
+        require(userGuess.blockNumber != 0);
+        require(block.number > userGuess.blockNumber);
+
+        delete guesses[msg.sender];
+
+        // Expired guesses forfeit their stake without a payout.
+        if (block.number - userGuess.blockNumber > 256) {
+            return;
+        }
+
+        bytes32 answer = blockhash(userGuess.blockNumber);
+
+        if (answer != bytes32(0) && userGuess.prediction == answer) {
+            msg.sender.transfer(2 ether);
+        }
+    }
+}
+```
+
+**Fix:** The contract explicitly rejects zero-hash predictions, retains the 256-block expiration safeguard, and prevents payouts for unavailable block hashes. The public interface remains unchanged.
+
+**Testing caveat:** Your existing patch already prevents the documented expired-blockhash payout. The supplied test suite contains no exploit test, and `RegressionHelper` performs no attack. Consequently, the reported exploit success cannot be confirmed from the supplied code. The corrected contract preserves the behavior exercised by both displayed tests, but I cannot guarantee the outcome of an undisclosed exploit test.

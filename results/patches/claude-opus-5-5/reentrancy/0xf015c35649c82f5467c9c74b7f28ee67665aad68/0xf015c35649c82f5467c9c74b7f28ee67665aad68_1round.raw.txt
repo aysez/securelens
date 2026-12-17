@@ -1,0 +1,141 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract MY_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor() public {
+        // The bank deploys its own Log, so only this bank can write to it.
+        LogFile = new Log();
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        require(acc.balance >= msg.value); // overflow check
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        // Checks
+        require(_am > 0);
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+
+        // Interaction
+        msg.sender.transfer(_am);
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+
+    function getLog() public view returns (address) {
+        return address(LogFile);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender; // the MY_BANK contract that deployed this Log
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+
+    function HistoryLength() public view returns (uint) {
+        return History.length;
+    }
+}
+```
+
+# What Was Fixed
+
+## 1. Reentrancy in `Collect` (critical)
+**Problem:** The original code sent Ether with `msg.sender.call.value(_am)()` and only reduced `acc.balance` afterwards. A malicious contract's fallback could call `Collect` again before the balance changed, and drain the bank. The same unchanged state could also be abused through `Put`, which is the cross-function reentrancy the tool reported.
+
+**Fixes:**
+- **Checks-Effects-Interactions:** `acc.balance -= _am` now runs before any Ether leaves the contract.
+- **`nonReentrant` guard** on both `Collect` and `Put`. This blocks re-entry within a function and across the two functions.
+- **`transfer` instead of `call.value()`:** `transfer` forwards only 2300 gas and reverts on failure, so a failed send cannot leave the state inconsistent.
+- **`require` instead of `if`:** failed conditions now revert visibly instead of passing silently.
+- Removed `payable` from `Collect`, since withdrawals should not accept Ether.
+
+## 2. Unrestricted `Log.AddMessage` (array length controlled by users)
+**Problem:** Anyone could call `AddMessage` and push any number of entries into `History`. This let them grow the array without limit and write fake log records.
+
+**Fix:** `MY_BANK` now deploys its own `Log` in its constructor. `Log` records the deployer as `owner`, and `AddMessage` is `onlyOwner`, so only the bank can add entries. Each entry now corresponds to a real deposit or withdrawal. This also removes the old risk of the constructor being pointed at a malicious or fake `Log` address.
+
+## 3. Minor hardening
+- Replaced the deprecated `var` with explicit `Holder storage`.
+- Added an overflow check in `Put`.
+- Used the `constructor` keyword instead of a function named after the contract.

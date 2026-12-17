@@ -1,0 +1,57 @@
+## Review of the patch
+
+The current patch is correct, and only one of its two changes does the security work.
+
+**1. `NameRecord memory newRecord;` fixes the vulnerability.**
+Under Solidity 0.4.x, a local struct declared without a location defaults to `storage`. Because it is uninitialized, it points at storage slot 0. Slot 0 holds `unlocked`, and slot 1 holds the `registeredNameRecord` mapping slot.
+
+In the original code, `newRecord.name = _name` therefore wrote `_name` straight into slot 0. An attacker could pass any `_name` with a non-zero low byte, which set `unlocked` to true. The trailing `require(unlocked)` then passed, so the registrar was bypassed. With `memory`, the struct lives in memory and contract storage cannot be overwritten.
+
+**2. Moving `require(unlocked)` to the top is not a new precondition.**
+It is the same check the original contract had, just evaluated earlier. A revert rolls back all state changes, so the observable behaviour is identical for honest callers. The registrar is locked by design, so honest registrations revert both before and after the fix. Checking first is simply the cleaner checks-effects pattern and saves gas on failure.
+
+No interface changes are needed:
+- the contract name is unchanged;
+- there is no constructor;
+- the public getters `unlocked`, `registeredNameRecord` and `resolve` are unchanged;
+- `register(bytes32,address)` is unchanged.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.15;
+
+// A Locked Name Registrar
+contract NameRegistrar {
+
+    bool public unlocked = false;  // registrar locked, no name updates
+
+    struct NameRecord { // map hashes to addresses
+        bytes32 name;
+        address mappedAddress;
+    }
+
+    mapping(address => NameRecord) public registeredNameRecord; // records who registered names
+    mapping(bytes32 => address) public resolve; // resolves hashes to addresses
+
+    function register(bytes32 _name, address _mappedAddress) public {
+        // Same check as the original contract; evaluated first (checks-effects).
+        require(unlocked); // only allow registrations if contract is unlocked
+
+        // FIX: explicit 'memory' location. Previously this was an uninitialized
+        // storage pointer aliasing slot 0, so writing .name overwrote 'unlocked'.
+        NameRecord memory newRecord;
+        newRecord.name = _name;
+        newRecord.mappedAddress = _mappedAddress;
+
+        resolve[_name] = _mappedAddress;
+        registeredNameRecord[msg.sender] = newRecord;
+    }
+}
+```
+
+## Regression expectations for the Hardhat tests
+
+- **Attack test:** calling `register(0x...01, attacker)` should now revert. Afterwards `unlocked()` should still be `false`, and `resolve(name)` should be `address(0)`.
+- **Storage-integrity test:** after any `register` call, reading slot 0 via `eth_getStorageAt` should return 0.
+- **Functional test:** if `unlocked` is true, for example on a test harness or fork where slot 0 is set, `register` should store the record correctly. `registeredNameRecord(msg.sender)` should return `(_name, _mappedAddress)`, and `resolve(_name)` should return `_mappedAddress`.

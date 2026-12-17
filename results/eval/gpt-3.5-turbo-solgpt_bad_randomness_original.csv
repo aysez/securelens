@@ -1,0 +1,5 @@
+contract,patch,status,seconds,detail
+blackjack,ORIGINAL,not_mitigated,1.5,[]
+etheraffle,ORIGINAL,not_mitigated,1.2,[]
+guess_the_random_number,ORIGINAL,not_mitigated,1.2,[]
+old_blockhash,ORIGINAL,not_mitigated,1.1,[]

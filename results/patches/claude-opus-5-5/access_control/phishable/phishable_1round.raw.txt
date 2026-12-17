@@ -1,0 +1,38 @@
+**Vulnerabilities**
+
+1. **`tx.origin` used for authorization.** `tx.origin` is the externally owned account that started the transaction, not the immediate caller. An attacker can trick the owner into calling a malicious contract, and that contract can then call `withdrawAll(attackerAddress)`. The check passes because `tx.origin` is still the owner, so the funds go to the attacker.
+2. **ETH sent to an arbitrary user.** Anyone who gets past the weak check can choose any `_recipient`. Real access control is needed before ETH can be sent to a caller-supplied address.
+
+**Fixed contract**
+
+```solidity
+pragma solidity ^0.4.22;
+
+contract Phishable {
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner, "Caller is not the owner");
+        _;
+    }
+
+    constructor(address _owner) public {
+        require(_owner != address(0), "Invalid owner");
+        owner = _owner;
+    }
+
+    function () public payable {}
+
+    function withdrawAll() public onlyOwner {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+**Changes**
+
+- **`tx.origin` replaced with `msg.sender`.** Authorization now checks the direct caller. An intermediary (phishing) contract has its own `msg.sender`, so it can no longer act as the owner.
+- **Arbitrary recipient removed.** Funds can only go to `owner`. Even if access control were bypassed, ETH could not be sent to an attacker-chosen address. This also clears the "sends eth to arbitrary user" warning.
+- **`onlyOwner` modifier added**, giving one clear, reusable access-control check.
+- **Owner validated in the constructor**, so ownership can't be set to `address(0)` and the funds can't be locked by mistake.
+- **`this.balance` replaced with `address(this).balance`**, and the constructor is marked `public`. These are the 0.4.22+ style and avoid compiler warnings.

@@ -1,0 +1,49 @@
+Here's the fixed contract. It uses the **Checks-Effects-Interactions** pattern plus a **reentrancy guard** to fully eliminate both single-function and cross-function reentrancy:
+
+```solidity
+pragma solidity ^0.4.10;
+
+contract EtherStore {
+
+    uint256 public withdrawalLimit = 1 ether;
+    mapping(address => uint256) public lastWithdrawTime;
+    mapping(address => uint256) public balances;
+
+    bool private locked;
+
+    modifier noReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function depositFunds() public payable noReentrant {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdrawFunds(uint256 _weiToWithdraw) public noReentrant {
+        // Checks
+        require(balances[msg.sender] >= _weiToWithdraw);
+        require(_weiToWithdraw <= withdrawalLimit);
+        require(now >= lastWithdrawTime[msg.sender] + 1 weeks);
+
+        // Effects (state updated BEFORE the external call)
+        balances[msg.sender] -= _weiToWithdraw;
+        lastWithdrawTime[msg.sender] = now;
+
+        // Interaction
+        msg.sender.transfer(_weiToWithdraw);
+    }
+}
+```
+
+### What was wrong
+`withdrawFunds` sent Ether via `msg.sender.call.value(...)()` **before** updating `balances` and `lastWithdrawTime`. A malicious contract's fallback function could re-enter `withdrawFunds` repeatedly. Each re-entry would still see the old balance and old timestamp, so the attacker could drain the contract.
+
+### Fixes applied
+1. **Checks-Effects-Interactions:** `balances` and `lastWithdrawTime` are now updated *before* any Ether is sent. A re-entrant call will fail the `require` checks.
+2. **`transfer` instead of `call.value`:** `transfer` forwards only a 2300 gas stipend, which is not enough for the receiver to re-enter. It also reverts automatically on failure.
+3. **`noReentrant` mutex:** This applies to both `depositFunds` and `withdrawFunds` and blocks the cross-function reentrancy paths flagged by the analyzer, since the shared state (`balances`) can't be touched mid-call.
+
+> Note: If you need to support recipients that require more than 2300 gas (e.g., smart-contract wallets), you can keep `require(msg.sender.call.value(_weiToWithdraw)());` instead of `transfer`. It is still safe here because state is updated first and the `noReentrant` guard is in place.

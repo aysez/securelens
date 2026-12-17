@@ -1,0 +1,121 @@
+## Review of the current patch
+
+The patch fixes the reentrancy in `Collect`, but it also changes behaviour in ways the task does not allow.
+
+1. **`LogFile.AddMessage` now requires `msg.sender == writer`.** `writer` is only set through the new `SetWriter` function. Any normal deployment that doesn't call it (deploy `LogFile`, deploy `DEP_BANK`, `SetLogFile`, `Initialized`) leaves `writer` as `0x0`. Every `Deposit()` then reverts, so honest users can't deposit at all.
+2. **`onlyOwner` was added to `SetMinSum`, `SetLogFile` and `Initialized`.** It also adds a new `owner` state variable and constructor. These are new preconditions that have nothing to do with reentrancy.
+3. **`SetLogFile` gained `require(_log != address(0))`.** This is another unrelated precondition.
+4. **`Collect` lost `payable` and now reverts when the transfer fails.** The original silently did nothing when the call failed. Both changes alter the public interface and observable behaviour.
+
+## Minimal fix
+
+Keep the original contract and change only `Collect`, using checks-effects-interactions:
+
+* Deduct the balance **before** the external call. A re-entrant `Collect` then sees the reduced balance and can't drain more than the caller deposited.
+* If the call fails, add the amount back. This matches the original "no-op on failure" behaviour. It is safe because a failed call reverts every state change made inside it, including any re-entrant ones.
+* Write the log entry only after a successful call, as before.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract DEP_BANK 
+{
+    mapping (address=>uint256) public balances;   
+   
+    uint public MinSum;
+    
+    LogFile Log;
+    
+    bool intitalized;
+    
+    function SetMinSum(uint _val)
+    public
+    {
+        if(intitalized)throw;
+        MinSum = _val;
+    }
+    
+    function SetLogFile(address _log)
+    public
+    {
+        if(intitalized)throw;
+        Log = LogFile(_log);
+    }
+    
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender]+= msg.value;
+        Log.AddMessage(msg.sender,msg.value,"Put");
+    }
+    
+    function Collect(uint _am)
+    public
+    payable
+    {
+        if(balances[msg.sender]>=MinSum && balances[msg.sender]>=_am)
+        {
+            // Effects first: update state BEFORE the external call (prevents reentrancy)
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender,_am,"Collect");
+            }
+            else
+            {
+                // Transfer failed (all callee-side effects were reverted):
+                // restore balance to preserve original no-op-on-failure semantics
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() 
+    public 
+    payable
+    {
+        Deposit();
+    }
+    
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Expected behaviour in the regression tests
+
+* **Attack:** a malicious contract re-enters `Collect` from its fallback. Its balance has already been reduced, so the inner call fails the `balances[msg.sender] >= _am` check, or withdraws only what genuinely remains. The bank can't be drained beyond the attacker's own deposit.
+* **Honest use:** `Deposit`, the fallback, `Collect`, `SetMinSum`, `SetLogFile`, `Initialized` and the `LogFile` history all behave exactly as in the original. The public interface is unchanged and no new preconditions are added.

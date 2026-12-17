@@ -1,0 +1,142 @@
+The fixed contract addresses both reported vulnerabilities using the **Checks-Effects-Interactions pattern**, a **reentrancy guard**, and **event-based logging**. It also restricts initialization functions to the contract owner.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PRIVATE_ETH_CELL
+{
+    mapping(address => uint256) public balances;
+
+    uint256 public MinSum;
+    LogFile Log;
+
+    address public owner;
+    bool public intitalized;
+    bool private locked;
+
+    function PRIVATE_ETH_CELL() public
+    {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function SetMinSum(uint256 _val)
+        public
+        onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+        onlyOwner
+    {
+        require(!intitalized);
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+        public
+        onlyOwner
+    {
+        require(!intitalized);
+        require(address(Log) != address(0));
+        intitalized = true;
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(intitalized);
+        require(msg.value > 0);
+
+        // Prevent integer overflow.
+        uint256 newBalance = balances[msg.sender] + msg.value;
+        require(newBalance >= balances[msg.sender]);
+
+        balances[msg.sender] = newBalance;
+
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint256 _am)
+        public
+        nonReentrant
+    {
+        // Checks
+        require(intitalized);
+        require(_am > 0);
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects: update state before external calls.
+        balances[msg.sender] -= _am;
+
+        // Interactions: revert if the transfer fails.
+        require(msg.sender.call.value(_am)());
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    event Message(
+        address indexed Caller,
+        address indexed Sender,
+        string Data,
+        uint256 Val,
+        uint256 Time
+    );
+
+    function AddMessage(
+        address _adr,
+        uint256 _val,
+        string _data
+    )
+        public
+    {
+        Message(msg.sender, _adr, _data, _val, now);
+    }
+}
+```
+
+### Vulnerabilities fixed
+
+| Vulnerability | Fix |
+|---|---|
+| Reentrancy in `Collect()` | Deducts the balance before transferring Ether. |
+| Cross-function reentrancy | Applies `nonReentrant` to both `Deposit()` and `Collect()`. |
+| User-controlled array growth | Replaces `History.push()` with event-based logging. |
+| Unauthorized initialization | Restricts configuration functions using `onlyOwner`. |
+| Integer overflow | Validates balance addition before storing it. |
+| Failed Ether transfer | Uses `require()` to revert the transaction and restore the balance. |
+| Accidental Ether deposits during withdrawal | Removes `payable` from `Collect()`. |
+
+**Compatibility:** The contract retains Solidity `^0.4.19` syntax. Logging history must now be retrieved through blockchain events instead of the `History` array. Configure a trusted `LogFile` contract and call `Initialized()` before accepting deposits.
+
+The contract has not been compiled or tested, as requested.

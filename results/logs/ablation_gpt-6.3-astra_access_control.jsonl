@@ -1,0 +1,16 @@
+{"contract": "FibonacciBalance", "extracted": true, "seconds": 16.1, "time": "2026-12-17T01:04:38"}
+{"contract": "arbitrary_location_write_simple", "extracted": true, "seconds": 8.9, "time": "2026-12-17T01:04:47"}
+{"contract": "incorrect_constructor_name1", "extracted": true, "seconds": 7.4, "time": "2026-12-17T01:04:54"}
+{"contract": "incorrect_constructor_name2", "extracted": true, "seconds": 7.4, "time": "2026-12-17T01:05:02"}
+{"contract": "incorrect_constructor_name3", "extracted": true, "seconds": 6.8, "time": "2026-12-17T01:05:09"}
+{"contract": "mapping_write", "extracted": true, "seconds": 8.7, "time": "2026-12-17T01:05:17"}
+{"contract": "multiowned_vulnerable", "extracted": true, "seconds": 9.6, "time": "2026-12-17T01:05:27"}
+{"contract": "mycontract", "extracted": true, "seconds": 6.3, "time": "2026-12-17T01:05:33"}
+{"contract": "parity_wallet_bug_2", "extracted": true, "seconds": 74.7, "time": "2026-12-17T01:06:48"}
+{"contract": "phishable", "extracted": true, "seconds": 7.2, "time": "2026-12-17T01:06:55"}
+{"contract": "proxy", "extracted": true, "seconds": 6.8, "time": "2026-12-17T01:07:02"}
+{"contract": "simple_suicide", "extracted": true, "seconds": 6.8, "time": "2026-12-17T01:07:09"}
+{"contract": "unprotected0", "extracted": true, "seconds": 6.4, "time": "2026-12-17T01:07:15"}
+{"contract": "wallet_02_refund_nosub", "extracted": true, "seconds": 8.4, "time": "2026-12-17T01:07:24"}
+{"contract": "wallet_03_wrong_constructor", "extracted": true, "seconds": 8.8, "time": "2026-12-17T01:07:32"}
+{"contract": "wallet_04_confused_sign", "extracted": true, "seconds": 7.6, "time": "2026-12-17T01:07:40"}

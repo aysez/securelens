@@ -1,0 +1,22 @@
+The compilation failure came from the answer format, not the fix. The previous reply put two code blocks and a markdown heading ("### Alternative using a SafeMath library") in one answer. All of it was written into `integer_overflow_1.sol`, so the parser hit the stray text at line 15. This time there is a single contract only.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Overflow {
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        uint newBalance = sellerBalance + value;
+        // Revert if the addition overflowed (wrapped around)
+        require(newBalance >= sellerBalance);
+
+        sellerBalance = newBalance;
+        return true;
+    }
+}
+```
+
+How this meets both tests:
+- **Exploit test fails (as intended):** `add(2**256 - 1)` succeeds. The next `add(1)` would wrap the balance to 0, so `newBalance` ends up smaller than `sellerBalance`. The `require` then reverts, and the whole `attack()` call reverts with it.
+- **Functional check passes:** normal additions like 100, 250 and 1 never overflow, so they behave exactly as before. The public interface is unchanged: same contract name, the same `add(uint) returns (bool)` function, no constructor and no events. The only new check is the one needed to stop the overflow.

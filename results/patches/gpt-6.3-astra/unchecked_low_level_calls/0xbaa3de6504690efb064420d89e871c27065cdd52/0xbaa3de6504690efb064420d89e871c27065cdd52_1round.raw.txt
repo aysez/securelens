@@ -1,0 +1,67 @@
+```solidity
+pragma solidity ^0.4.23;
+
+contract Proxy {
+    address public Owner;
+
+    constructor() public {
+        Owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == Owner);
+        _;
+    }
+
+    function transferOwner(address _owner) public onlyOwner {
+        require(_owner != address(0));
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable onlyOwner {
+        require(target != address(0));
+        require(target.call.value(msg.value)(data));
+    }
+}
+
+contract VaultProxy is Proxy {
+    mapping(address => uint256) public Deposits;
+
+    function () public payable {
+        deposit();
+    }
+
+    function Vault() public payable {
+        deposit();
+    }
+
+    function deposit() public payable {
+        require(msg.value > 0.25 ether);
+
+        uint256 newBalance = Deposits[msg.sender] + msg.value;
+        require(newBalance >= Deposits[msg.sender]);
+
+        Deposits[msg.sender] = newBalance;
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        require(amount > 0);
+        require(Deposits[msg.sender] >= amount);
+
+        Deposits[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+}
+```
+
+**Security fixes applied**
+
+- **State variable shadowing** — Removed the duplicate `Owner` declaration from `VaultProxy`.
+- **Unchecked low-level call** — Wrapped `target.call.value(msg.value)(data)` in `require()` to revert failed calls.
+- **Ownership takeover** — Initialized ownership in the constructor and removed ownership reassignment from `Vault()`.
+- **Access control** — Restricted arbitrary proxy calls to the owner.
+- **Repeated withdrawals** — Deducted the withdrawal amount before transferring Ether.
+- **Integer overflow** — Added a balance overflow check for Solidity 0.4.23.
+- **Invalid addresses** — Prevented ownership transfers and proxy calls to the zero address.
+
+**Note:** The original owner-only withdrawal policy is preserved. Non-owner depositors cannot withdraw their funds. The contract has not been compiled or tested.

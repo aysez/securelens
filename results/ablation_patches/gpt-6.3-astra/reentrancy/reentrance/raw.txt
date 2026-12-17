@@ -1,0 +1,30 @@
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+    mapping(address => uint) public balances;
+
+    function donate(address _to) public payable {
+        balances[_to] += msg.value;
+    }
+
+    function balanceOf(address _who) public view returns (uint balance) {
+        return balances[_who];
+    }
+
+    function withdraw(uint _amount) public {
+        if (balances[msg.sender] >= _amount) {
+            balances[msg.sender] -= _amount;
+
+            if (!msg.sender.call.value(_amount)()) {
+                balances[msg.sender] += _amount;
+            }
+        }
+    }
+
+    function() public payable {}
+}
+```
+
+The fix applies the **Checks-Effects-Interactions** pattern to prevent reentrancy from spending the same balance twice. It preserves the original non-reverting behavior for insufficient funds and restores the caller’s balance if the transfer fails. The public interface remains unchanged, with no additional preconditions.

@@ -1,0 +1,1 @@
+I can help with a defensive regression test that verifies normal behavior and checks that subtraction cannot wrap around. I can’t provide an attacker contract or a test designed to pass when exploitation succeeds.

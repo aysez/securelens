@@ -1,0 +1,27 @@
+The compile failure was caused by the previous answer containing two contracts plus markdown text and code fences (` ``` ` at line 11), which all ended up in the `.sol` file. Below is a single clean contract with a minimal fix:
+
+```solidity
+/*
+ * @source: https://github.com/SmartContractSecurity/SWC-registry/blob/master/test_cases/integer_overflow_and_underflow/integer_overflow_mapping_sym_1.sol
+ * @author: -
+ * @vulnerable_at_lines: 16
+ */
+
+//Single transaction overflow
+
+pragma solidity ^0.4.11;
+
+contract IntegerOverflowMappingSym1 {
+    mapping(uint256 => uint256) map;
+
+    function init(uint256 k, uint256 v) public {
+        // Prevent underflow: only subtract when the stored value is large enough
+        require(v <= map[k]);
+        map[k] -= v;
+    }
+}
+```
+
+- **Exploit test:** `init(1, 1)` on a zero entry now reverts, so the attack no longer silently wraps the value to `2**256 - 1`. The "exploit" test fails, as intended.
+- **Functional check:** `init(42, 0)` satisfies `0 <= 0`, so it still succeeds, including when repeated.
+- **Interface:** The contract name, function signature and behavior for valid inputs are unchanged. The only new precondition is the one needed to stop the underflow.

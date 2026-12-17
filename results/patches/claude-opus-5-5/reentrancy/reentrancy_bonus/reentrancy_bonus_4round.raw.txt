@@ -1,0 +1,70 @@
+The contract has two problems:
+
+1. **Reentrancy (cross-function):** `getFirstWithdrawalBonus` sets `claimedBonus[recipient] = true` only *after* the external call. A malicious recipient's fallback can re-enter `getFirstWithdrawalBonus` while `claimedBonus` is still `false`. Each re-entry adds another 100 to `rewardsForA` and withdraws it again, which drains the contract.
+2. **Sends ETH to an arbitrary user:** both functions accept any `recipient`. Anyone can trigger payouts to any address, including claiming someone else's bonus for them.
+
+**Fixes applied:**
+- The code follows the Checks-Effects-Interactions pattern. `claimedBonus` is set to `true` before any external call is made.
+- `msg.sender` replaces the arbitrary `recipient` parameter, so only the caller can receive their own funds.
+- The transfer logic is moved into an `internal` helper. External callers cannot reach it with arbitrary input.
+- A simple reentrancy lock (`nonReentrant`) is added as defense-in-depth.
+- The call syntax works with `0.4.24`. In that version, `call` returns only `bool`, so the tuple destructuring `(bool success, ) = ...` from the original code would not compile.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    // Allow the contract to be funded so bonuses can be paid out
+    function() public payable {}
+
+    // Only the caller can withdraw their own rewards
+    function withdrawReward() public nonReentrant {
+        _withdrawReward(msg.sender);
+    }
+
+    function getFirstWithdrawalBonus() public nonReentrant {
+        // Checks
+        require(!claimedBonus[msg.sender]);
+
+        // Effects (all state updates BEFORE the external call)
+        claimedBonus[msg.sender] = true;
+        rewardsForA[msg.sender] += 100;
+
+        // Interaction
+        _withdrawReward(msg.sender);
+    }
+
+    function _withdrawReward(address recipient) internal {
+        uint amountToWithdraw = rewardsForA[recipient];
+        require(amountToWithdraw > 0);
+
+        // Effects
+        rewardsForA[recipient] = 0;
+
+        // Interaction
+        require(recipient.call.value(amountToWithdraw)());
+    }
+}
+```
+
+**Why this works:**
+- `claimedBonus[msg.sender]` is `true` before ETH is sent. A re-entrant call to `getFirstWithdrawalBonus` fails at the `require`.
+- `rewardsForA` is zeroed before the transfer. A re-entrant `withdrawReward` has nothing left to withdraw.
+- The `nonReentrant` lock blocks re-entry into either public function during the external call. This closes the cross-function path too.
+- Funds only go to `msg.sender`. Nobody can direct payouts to arbitrary addresses.
+
+Slither may still show an informational "low-level call" note for `.call.value()`. That is expected and safe here, because all state changes happen before the call. If you want to avoid it entirely, you could use `recipient.transfer(amountToWithdraw)`. Be aware that `transfer` forwards only 2300 gas, so payouts to some contract wallets can fail.

@@ -1,0 +1,35 @@
+pragma solidity ^0.4.25;
+
+contract DosNumber {
+    uint private numElements = 0;
+    uint private arrayLength = 0;
+
+    function insertNnumbers(uint value, uint numbers) public {
+        require(numbers <= uint(-1) - numElements);
+
+        numElements += numbers;
+
+        if (numElements > arrayLength) {
+            arrayLength = numElements;
+        }
+    }
+
+    function clear() public {
+        require(numElements > 1500);
+        numElements = 0;
+    }
+
+    function clearDOS() public {
+        require(numElements > 1500);
+        numElements = 0;
+        arrayLength = 0;
+    }
+
+    function getLengthArray() public view returns (uint) {
+        return numElements;
+    }
+
+    function getRealLengthArray() public view returns (uint) {
+        return arrayLength;
+    }
+}

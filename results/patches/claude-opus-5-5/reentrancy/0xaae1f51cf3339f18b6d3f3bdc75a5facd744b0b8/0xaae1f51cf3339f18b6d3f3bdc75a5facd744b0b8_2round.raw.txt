@@ -1,0 +1,173 @@
+# Fixed Contract
+
+There are two vulnerabilities:
+
+1. **Reentrancy in `Collect`.** The contract sends Ether with `msg.sender.call.value(_am)()` before it reduces `balances[msg.sender]`. A malicious contract can re-enter `Collect` from its fallback function and withdraw the same balance repeatedly. The fix follows the Checks-Effects-Interactions pattern: deduct the balance first, then make the external call. A reentrancy guard adds a second layer of protection.
+
+2. **Unrestricted `LogFile.AddMessage`.** Anyone can call it, so anyone can grow the `History` array without limit and fill it with fake entries. The fix lets only the authorized bank contract write logs.
+
+I also hardened the setup functions. In the original, anyone could call `SetMinSum`, `SetLogFile` and `Initialized`, so an attacker could front-run setup, for example to point `Log` at a malicious contract. These functions are now owner-only.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract DEP_BANK
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    bool private locked;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function DEP_BANK() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interaction: external call last
+        require(msg.sender.call.value(_am)());
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public bank;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyBank() {
+        require(msg.sender == bank);
+        _;
+    }
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    function SetBank(address _bank)
+    public
+    onlyOwner
+    {
+        require(bank == address(0));
+        bank = _bank;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyBank
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Summary of Changes
+
+| Issue | Fix |
+|---|---|
+| Reentrancy in `Collect` | The balance is deducted **before** the external call (Checks-Effects-Interactions), and a `nonReentrant` mutex is added. |
+| Silent failure of `call` | `require(...)` wraps the call, so a failed transfer reverts everything, including the balance deduction. |
+| Cross-function reentrancy (`Deposit` / `Collect`) | Both functions share the `nonReentrant` lock. |
+| `Collect` marked `payable` without need | `payable` is removed, so Ether can't be sent to it by mistake. |
+| User-controlled array growth in `LogFile` | `AddMessage` is restricted to the authorized `bank` address, which is set once by the owner. |
+| Anyone could configure or initialize the bank | `SetMinSum`, `SetLogFile` and `Initialized` are now `onlyOwner`. |
+| Deprecated `throw` | Replaced with `require`. |
+
+## Deployment Order
+
+1. Deploy `LogFile`.
+2. Deploy `DEP_BANK`.
+3. Call `LogFile.SetBank(<DEP_BANK address>)`.
+4. Call `DEP_BANK.SetLogFile(<LogFile address>)` and `DEP_BANK.SetMinSum(...)`.
+5. Call `DEP_BANK.Initialized()`.
+
+Do not send Ether to `DEP_BANK` until step 4 is done. Before that, the log address isn't set, so `Deposit` calls a zero address and reverts.

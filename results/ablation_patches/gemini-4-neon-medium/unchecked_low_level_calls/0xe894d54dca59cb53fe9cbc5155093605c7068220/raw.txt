@@ -1,0 +1,41 @@
+### Review of the Current Patched Version
+
+The current patch wraps `caddress.call(...)` in `require(...)`, which fixes the case where the low-level call reverts or runs out of gas. However, it still has a gap for ERC-20 `transferFrom` calls:
+
+- **Silent `false` returns:** Many Solidity `0.4.x` ERC-20 tokens return `false` from `transferFrom` on failure (e.g., insufficient balance or allowance) instead of reverting. In that case, `caddress.call(...)` still returns `true`, so `require(caddress.call(...))` passes and `transfer` silently succeeds.
+- **Non-standard ERC-20 compatibility:** Simply casting to an ERC-20 interface expecting `returns (bool)` would break non-standard tokens whose `transferFrom` returns no data. Checking `returndatasize()` when a 32-byte boolean is returned handles both standard ERC-20 tokens (reverts on `false`) and void-returning tokens (succeeds when the call succeeds).
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract airDrop {
+    function transfer(
+        address from,
+        address caddress,
+        address[] _tos,
+        uint v,
+        uint _decimals
+    ) public returns (bool) {
+        require(_tos.length > 0);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        uint _value = v * 10 ** _decimals;
+        for (uint i = 0; i < _tos.length; i++) {
+            bool success = caddress.call(id, from, _tos[i], _value);
+            require(success);
+            uint256 returnValue = 1;
+            assembly {
+                let size := returndatasize()
+                if eq(size, 32) {
+                    let ptr := mload(0x40)
+                    returndatacopy(ptr, 0, 32)
+                    returnValue := mload(ptr)
+                }
+            }
+            require(returnValue != 0);
+        }
+        return true;
+    }
+}
+```

@@ -1,0 +1,97 @@
+The failure isn't caused by the reentrancy fix. The patch changed the **constructor signature**. The test deploys `Log` separately and calls `BankF.deploy(logAddress)`. Since the patched constructor takes no arguments, ethers v6 treats the address as an "overrides" object and throws `invalid overrides parameter`. That error also made the exploit test fail for the wrong reason.
+
+The `onlyOwner` modifier on `Log` would also break things. The test deploys `Log` from the signer, so the signer becomes its owner, and every `AddMessage` call from the bank would revert.
+
+The fix:
+- Restore the original constructor `PrivateBank(address _lib)` and the original `Log` interface, including the public `History` getter and no owner check.
+- Remove the extra `require`s honest users would hit, and keep the original `if` semantics.
+- Fix the reentrancy with Checks-Effects-Interactions: deduct the balance **before** the external call, and restore it only if the call fails.
+
+```solidity
+/*
+ * @source: etherscan.io 
+ * @author: -
+ * @vulnerable_at_lines: 38
+ */
+
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+        
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+    
+    function PrivateBank(address _lib)
+    {
+        TransferLog = Log(_lib);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value >= MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects first: deduct balance BEFORE the external call,
+            // so any re-entrant CashOut sees the already-reduced balance.
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                // Transfer failed: restore the caller's balance
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**How each test now behaves:**
+- **Functional check:** The user deposits 2 ETH and `balances` becomes 2 ETH. On `CashOut(2 ETH)`, the balance drops to 0 and the EOA receives exactly 2 ETH, so `after == before - gas + depositAmt` holds.
+- **Exploit:** The attacker deposits 1 ETH and calls `CashOut(1 ETH)`, which sets its balance to 0 before sending. Its fallback re-enters `CashOut(1 ETH)`, but `1 ETH <= 0` is false, so nothing more is sent. The attacker ends with exactly 1 ETH (not `> stake`), and the bank keeps the victim's 5 ETH (not `< 5 ETH`), so the exploit assertions fail as intended.

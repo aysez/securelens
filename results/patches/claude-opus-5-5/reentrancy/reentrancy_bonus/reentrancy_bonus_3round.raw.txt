@@ -1,0 +1,66 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    // Only the caller can withdraw their own reward, so ETH is never
+    // sent to an arbitrary address supplied as a parameter.
+    function withdrawReward() public nonReentrant {
+        _withdrawReward(msg.sender);
+    }
+
+    function getFirstWithdrawalBonus() public nonReentrant {
+        require(!claimedBonus[msg.sender]);
+
+        // Effects: update all state BEFORE any external interaction
+        claimedBonus[msg.sender] = true;
+        rewardsForA[msg.sender] += 100;
+
+        // Interaction
+        _withdrawReward(msg.sender);
+    }
+
+    function _withdrawReward(address recipient) internal {
+        uint amountToWithdraw = rewardsForA[recipient];
+        require(amountToWithdraw > 0);
+
+        // Effect before interaction
+        rewardsForA[recipient] = 0;
+
+        // Interaction
+        require(recipient.call.value(amountToWithdraw)());
+    }
+}
+```
+
+# What Was Fixed
+
+**1. Cross-function reentrancy (the main bug)**
+In the original, `claimedBonus[recipient] = true` was set *after* `withdrawReward()` made the external call. An attacker's fallback function could re-enter `getFirstWithdrawalBonus()`. At that point `claimedBonus` was still `false`, so the attacker received another 100 on every re-entry and could drain the contract.
+- **Fix:** `claimedBonus[msg.sender] = true` now runs before any external call (Checks-Effects-Interactions).
+- **Extra protection:** a `nonReentrant` mutex blocks re-entry into either public function.
+
+**2. Sending ETH to an arbitrary user**
+Both functions took a `recipient` parameter. Anyone could trigger withdrawals or bonus claims for any address.
+- **Fix:** both functions now act only on `msg.sender`, so a caller can only claim and withdraw their own funds.
+
+**3. Compile compatibility with `^0.4.24`**
+In 0.4.x, `address.call.value(...)()` returns a single `bool`, not a tuple. The `(bool success, ) = ...` destructuring only works from 0.5.0 onward. The call is now `require(recipient.call.value(amount)());`.
+
+**4. Minor**
+Added `require(amountToWithdraw > 0)` so the contract doesn't make pointless zero-value external calls.

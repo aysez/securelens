@@ -1,0 +1,51 @@
+## Review of the current patch
+
+The patch does remove the reentrancy bug, but it also changes how the contract behaves for honest users:
+
+1. **`transfer` breaks some honest callers.** `transfer` forwards only 2300 gas. Many honest recipients need more than that to receive ETH, such as multisigs, proxy wallets, or contracts whose fallback logs or updates storage. With the original contract they could withdraw. With the patch, their withdrawal reverts. Since the state is already updated before the call, `transfer` adds no security here.
+2. **`nonReentrant` on `depositFunds` adds a new restriction.** Before, a contract could call `depositFunds` while handling an incoming payment. After the patch, that deposit reverts. This restriction is not needed to stop the attack. `depositFunds` only increases the caller's own balance, so it cannot be used to drain funds.
+3. **Checks-Effects-Interactions alone fixes the bug.** Once `balances` and `lastWithdrawTime` are updated before the external call, a re-entrant `withdrawFunds` fails its `require` checks. Any cross-function re-entry also sees the already-reduced balance. If the call fails, `require` reverts the whole transaction, including the state updates. Honest users therefore keep the original all-or-nothing behaviour.
+
+## Fixed contract
+
+```solidity
+/*
+ * @source: https://github.com/sigp/solidity-security-blog
+ * @author: Suhabe Bugrara
+ * Fixed: reentrancy removed via Checks-Effects-Interactions
+ */
+
+pragma solidity ^0.4.10;
+
+contract EtherStore {
+
+    uint256 public withdrawalLimit = 1 ether;
+    mapping(address => uint256) public lastWithdrawTime;
+    mapping(address => uint256) public balances;
+
+    function depositFunds() public payable {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdrawFunds (uint256 _weiToWithdraw) public {
+        // Checks (unchanged from the original)
+        require(balances[msg.sender] >= _weiToWithdraw);
+        // limit the withdrawal
+        require(_weiToWithdraw <= withdrawalLimit);
+        // limit the time allowed to withdraw
+        require(now >= lastWithdrawTime[msg.sender] + 1 weeks);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _weiToWithdraw;
+        lastWithdrawTime[msg.sender] = now;
+
+        // Interaction: external call last; failure reverts all state changes
+        require(msg.sender.call.value(_weiToWithdraw)());
+    }
+}
+```
+
+## Why this fix works
+
+- **Attack stopped.** A malicious fallback that re-enters `withdrawFunds` sees the already-reduced balance and `lastWithdrawTime == now`. The `1 weeks` check fails and the nested call reverts. The attacker can never withdraw more than the recorded balance, and at most once per week.
+- **Honest behaviour preserved.** The public interface, the preconditions, the full gas forwarding of `call.value()`, and the revert-on-failure semantics are all the same as the original. Deposits and withdrawals work exactly as before for both regular accounts and contract wallets.

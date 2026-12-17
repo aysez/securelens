@@ -1,0 +1,23 @@
+The vulnerability is an **integer overflow** (SWC-101): in Solidity versions prior to `0.8.0`, arithmetic operations wrap around silently instead of reverting on overflow. Additionally, `add` declares `returns (bool)` without explicitly returning `true`.
+
+### Fixed Contract (Solidity `^0.4.15`)
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Overflow {
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        require(sellerBalance + value >= sellerBalance);
+        sellerBalance += value;
+        return true;
+    }
+}
+```
+
+### What Changed
+- **Overflow check:** `require(sellerBalance + value >= sellerBalance)` reverts the transaction if the addition wraps around.
+- **Explicit return & visibility:** Added `public` visibility and `return true;` on success.
+
+*(Note: For new contracts, upgrading to Solidity `^0.8.0` or later is recommended, as arithmetic overflow/underflow checks are built in by default.)*

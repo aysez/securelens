@@ -1,0 +1,31 @@
+The vulnerability is **timestamp dependence (SWC-116)**. `block.timestamp` is set by the miner, who can shift it by several seconds (up to ~15s was tolerated by consensus rules at the time). Near the deadline, a miner could manipulate whether `isSaleFinished()` returns `true` or `false`, which affects sale-critical logic.
+
+The fix below uses `block.number` as the time source. Block numbers increase strictly by one per block and cannot be manipulated by miners. The end block is set at deployment, so it can be computed from the target date and average block time instead of being hard-coded as a magic number.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract TimedCrowdsale {
+
+    // Block number at which the sale ends.
+    // Derived at deployment from the intended end date and average block time,
+    // so it cannot be influenced by miners.
+    uint256 public saleEndBlock;
+
+    constructor(uint256 _saleEndBlock) public {
+        require(_saleEndBlock > block.number, "End block must be in the future");
+        saleEndBlock = _saleEndBlock;
+    }
+
+    function isSaleFinished() public view returns (bool) {
+        return block.number >= saleEndBlock;
+    }
+}
+```
+
+**Changes**
+1. Replaced `block.timestamp >= 1546300800` with `block.number >= saleEndBlock`, so miners can no longer manipulate the result.
+2. The end point is now a constructor parameter, which removes the hard-coded value and allows validation.
+3. Added a `require` check so the sale cannot be deployed already finished.
+
+**Note:** If you need wall-clock precision, `block.timestamp` is acceptable when the logic tolerates roughly 15 seconds of drift. For a sale deadline that drift is usually harmless. The block-number approach removes the issue completely, which is why static analyzers such as Slither and Mythril stop flagging it.

@@ -1,0 +1,188 @@
+# Fixed PENNY_BY_PENNY Contract
+
+## Vulnerabilities
+
+1. **Reentrancy in `Collect`.** The contract sends Ether with `msg.sender.call.value(_am)()` and only afterwards runs `acc.balance -= _am`. A malicious contract can re-enter `Collect`, or `Put` (cross-function reentrancy), from its fallback function before its balance is reduced. It can then drain the contract.
+2. **Unprotected initialization.** Anyone can call `SetMinSum`, `SetLogFile` and `Initialized`. An attacker could point `Log` at a malicious contract, which hands them another reentrancy hook. They could also lock the configuration with their own values.
+3. **Unrestricted `LogFile.AddMessage`.** Anyone can push entries to `History`, so any caller can grow the array without limit and spam the log.
+
+## Fixed Code
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PENNY_BY_PENNY
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    bool private locked;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PENNY_BY_PENNY()
+    public
+    {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        require(address(Log) != address(0));
+        intitalized = true;
+    }
+
+    function Put(uint _lockTime)
+    public
+    payable
+    nonReentrant
+    {
+        require(intitalized);
+        Holder storage acc = Acc[msg.sender];
+
+        uint newBalance = acc.balance + msg.value;
+        require(newBalance >= acc.balance);           // overflow check
+        acc.balance = newBalance;
+
+        uint newUnlock = now + _lockTime;
+        require(newUnlock >= now);                    // overflow check
+        if (newUnlock > acc.unlockTime) acc.unlockTime = newUnlock;
+
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        require(intitalized);
+        Holder storage acc = Acc[msg.sender];
+
+        // Checks
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects (state updated BEFORE the external call)
+        acc.balance -= _am;
+
+        // Interactions
+        Log.AddMessage(msg.sender, _am, "Collect");
+        msg.sender.transfer(_am);                     // reverts on failure, restores balance
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public writer;
+
+    function LogFile()
+    public
+    {
+        owner = msg.sender;
+    }
+
+    function SetWriter(address _writer)
+    public
+    {
+        require(msg.sender == owner);
+        require(writer == address(0));                // can be set only once
+        writer = _writer;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        require(msg.sender == writer);                // only the bank contract may log
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What Changed
+
+- **Checks-Effects-Interactions.** In `Collect`, `acc.balance -= _am` now runs *before* any external call. A re-entrant call therefore sees the already-reduced balance.
+- **`nonReentrant` mutex.** Both `Put` and `Collect` use it, which blocks same-function and cross-function reentrancy through `Acc`.
+- **`transfer` instead of `call.value()`.** `transfer` forwards only 2300 gas and reverts on failure. A revert rolls back the balance deduction, so funds are never lost when a send fails.
+- **`payable` removed from `Collect`.** Withdrawals should not accept Ether.
+- **Owner-only configuration.** `SetMinSum`, `SetLogFile` and `Initialized` are restricted to the owner. `Initialized` requires that a log contract is set. `Put` and `Collect` work only after initialization.
+- **Restricted logging.** `LogFile.AddMessage` accepts calls only from the authorized writer (the bank contract). Arbitrary users can no longer grow `History`.
+- **Overflow checks.** `Put` checks the balance and unlock-time additions for overflow, because Solidity 0.4.x has no built-in checks.
+- **Deprecated syntax replaced.** `throw` became `require`, and `var` became an explicit `Holder storage`.
+
+## Deployment Order
+
+1. Deploy `LogFile`.
+2. Deploy `PENNY_BY_PENNY`.
+3. Call `LogFile.SetWriter(<PENNY_BY_PENNY address>)`.
+4. Call `SetLogFile(<LogFile address>)` and `SetMinSum(...)` on `PENNY_BY_PENNY`.
+5. Call `Initialized()`.

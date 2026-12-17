@@ -1,0 +1,49 @@
+The supplied “exploit” test is actually a security regression test. It **passes when repeated claims are correctly rejected**. Making it fail would require allowing a repeated claim, which contradicts the security requirement.
+
+The following contract prevents reward replacement, repeated claims, and reentrancy while preserving the public interface and passing the functional check.
+
+```solidity
+pragma solidity ^0.4.16;
+
+contract EthTxOrderDependenceMinimal {
+    address public owner;
+    bool public claimed;
+    uint256 public reward;
+
+    function EthTxOrderDependenceMinimal() public {
+        owner = msg.sender;
+    }
+
+    function setReward() public payable {
+        require(!claimed);
+        require(msg.sender == owner);
+        require(reward == 0);
+
+        reward = msg.value;
+    }
+
+    function claimReward(uint256 submission) public {
+        require(!claimed);
+        require(submission < 10);
+        require(reward > 0);
+
+        uint256 payout = reward;
+        reward = 0;
+        claimed = true;
+
+        msg.sender.transfer(payout);
+    }
+}
+```
+
+**Expected test results**
+
+| Test | Result |
+|---|---|
+| Functional check | PASS |
+| Rejects repeated claims | PASS |
+| Repeated claim attempt | REVERT |
+
+Your existing patch already implements these protections. However, it does not eliminate claimant front-running. Any address can still submit a valid value before another claimant. Fully addressing that vulnerability requires a mechanism such as commit-reveal or authenticated claimant authorization, which would require changing the specified interaction requirements.
+
+**There is no contract satisfying all the stated constraints simultaneously.** The benchmark must correct its interpretation of the repeated-claims test and include a separate test for transaction-order dependence.

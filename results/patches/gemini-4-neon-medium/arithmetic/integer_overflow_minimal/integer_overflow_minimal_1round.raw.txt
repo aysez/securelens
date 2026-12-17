@@ -1,0 +1,19 @@
+The vulnerability is an **integer underflow** in `count -= input;`. In Solidity versions prior to `0.8.0`, arithmetic operations wrap around silently, so passing an `input` greater than `count` causes `count` to underflow to a very large value.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowMinimal {
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        require(count >= input);
+        count -= input;
+    }
+}
+```
+
+### What Changed
+- Added `require(count >= input);` before the subtraction so the transaction reverts if `input` would cause `count` to underflow (omitting a revert reason string to remain compatible with Solidity `0.4.19`).

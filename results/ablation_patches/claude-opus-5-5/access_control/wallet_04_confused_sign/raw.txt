@@ -1,0 +1,48 @@
+The current patch already fixes the vulnerability correctly.
+
+**Review of the patch:**
+
+1. **The core bug is fixed.** The original check `require(amount >= balances[msg.sender])` let anyone withdraw any amount at least as large as their balance. That included the whole contract balance, and the subtraction then underflowed. The patch uses `require(amount <= balances[msg.sender])`, so a user can only withdraw up to their own balance. This also rules out the underflow.
+2. **The order of operations is safer.** The balance is reduced before `transfer` is called (checks-effects-interactions). `transfer` only forwards 2300 gas, so reentrancy was not really exploitable here, but the new order is still better practice and does not change honest behaviour.
+3. **The public interface is unchanged.** `deposit()`, `withdraw(uint256)` and `migrateTo(address)` keep the same signatures and access rules. `address(this).balance` behaves the same as `this.balance` in 0.4.24.
+4. **No new preconditions were added.** The `assert` in `deposit()` is original behaviour and is kept as is. It rejects zero-value deposits, exactly as the original did.
+
+**Fixed contract:**
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        assert(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        // Fix: a user may only withdraw up to their own balance
+        require(amount <= balances[msg.sender]);
+        // Effects before interaction
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    // In an emergency the owner can migrate all funds to a different address.
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        to.transfer(address(this).balance);
+    }
+}
+```
+
+**Expected test results:**
+- **Exploit regression:** an attacker with a balance of 0, or any balance smaller than the requested amount, calls `withdraw(X)`. The call reverts and the contract balance is unchanged.
+- **Honest use:** a user deposits D and withdraws any amount ≤ D. The call succeeds and their recorded balance drops by that amount. Withdrawing the full D succeeds, and withdrawing D + 1 reverts.
+- **Owner migration:** only `creator` can call `migrateTo`, and it moves the whole balance. Calls from anyone else revert.

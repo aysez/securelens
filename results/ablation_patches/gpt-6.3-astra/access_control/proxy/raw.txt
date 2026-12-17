@@ -1,0 +1,19 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+    address owner;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function forward(address callee, bytes _data) public {
+        require(callee.call(_data));
+    }
+}
+```
+
+Replacing `delegatecall` with `call` prevents untrusted code from modifying the proxy’s storage while preserving public access and the original interface. It also removes the unnecessary owner-only restriction.
+
+The execution context necessarily changes: the callee operates on its own storage and sees the proxy as `msg.sender`. Preserving unrestricted `delegatecall` semantics would retain the vulnerability.

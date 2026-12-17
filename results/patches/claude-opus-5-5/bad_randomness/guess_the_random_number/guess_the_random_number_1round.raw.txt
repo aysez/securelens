@@ -1,0 +1,102 @@
+# Fixed GuessTheRandomNumberChallenge
+
+## What's wrong
+
+1. **Predictable, publicly visible "random" answer (the main bug).** `answer` comes from `block.blockhash(block.number - 1)` and `now`. Both are public once the deployment block is mined. An attacker can recompute the value, or simply read storage slot 0, since `private` and internal variables are not hidden on-chain. They then call `guess()` with the right number and take the 2 ether.
+2. **Strict equality on balance.** `address(this).balance == 0` can be broken by sending ether to the contract without calling any function, such as via `selfdestruct` or as a coinbase reward. That makes `isComplete()` unreliable.
+3. **Payout to an arbitrary caller.** This flag follows from (1). Anyone who can predict the answer gets paid.
+
+## Fix approach
+
+- **Commit first, derive the answer later.** The player commits their guess and pays 1 ether. The answer is derived from the hash of a **future** block, which nobody knows when the guess is locked in. Nothing secret is stored on-chain.
+- **Handle the 256-block `blockhash` limit.** If settlement comes too late, `blockhash` returns 0, which an attacker could exploit. Stale guesses are therefore forfeited.
+- **Track game state with a flag**, not the contract balance.
+- **Use checks-effects-interactions**: state is updated before any ether is transferred.
+
+```solidity
+pragma solidity ^0.4.21;
+
+contract GuessTheRandomNumberChallenge {
+    struct Guess {
+        uint8 number;
+        uint256 settlementBlock;
+        bool active;
+    }
+
+    address public owner;
+    bool public solved;
+    mapping(address => Guess) public guesses;
+
+    event GuessCommitted(address indexed player, uint8 number, uint256 settlementBlock);
+    event GuessSettled(address indexed player, uint8 guess, uint8 answer, bool won);
+
+    function GuessTheRandomNumberChallenge() public payable {
+        require(msg.value == 1 ether);
+        owner = msg.sender;
+    }
+
+    // Uses a flag instead of a strict equality on the balance,
+    // which can be manipulated via forced ether transfers.
+    function isComplete() public view returns (bool) {
+        return solved;
+    }
+
+    // Step 1: commit the guess. The answer will be derived from a block that
+    // does not exist yet, so it cannot be predicted or read from storage.
+    function guess(uint8 n) public payable {
+        require(!solved);
+        require(msg.value == 1 ether);
+        require(!guesses[msg.sender].active);
+
+        uint256 target = block.number + 1;
+        guesses[msg.sender] = Guess({
+            number: n,
+            settlementBlock: target,
+            active: true
+        });
+
+        emit GuessCommitted(msg.sender, n, target);
+    }
+
+    // Step 2: after the target block is mined, settle the guess.
+    function settle() public {
+        Guess storage g = guesses[msg.sender];
+        require(g.active);
+        require(block.number > g.settlementBlock);
+
+        uint8 playerGuess = g.number;
+        uint256 target = g.settlementBlock;
+
+        // Effects before interactions
+        g.active = false;
+
+        // blockhash only works for the 256 most recent blocks; beyond that it
+        // returns 0, which would make the answer predictable. Forfeit instead.
+        if (block.number - target > 256) {
+            emit GuessSettled(msg.sender, playerGuess, 0, false);
+            return;
+        }
+
+        bytes32 hash = block.blockhash(target);
+        require(hash != bytes32(0));
+
+        uint8 answer = uint8(keccak256(hash, msg.sender));
+        bool won = (playerGuess == answer);
+
+        emit GuessSettled(msg.sender, playerGuess, answer, won);
+
+        if (won && !solved) {
+            solved = true;
+            // Pay out whatever is available (at least the 2 ether prize).
+            uint256 prize = address(this).balance;
+            msg.sender.transfer(prize);
+        }
+    }
+}
+```
+
+## Notes
+
+- **Why this fixes it:** At the time `guess()` runs, block `block.number + 1` does not exist yet, so its hash is unknown. Reading storage or recomputing from current block data no longer reveals the answer. Including `msg.sender` in the hash means different players get different answers.
+- **The `n == answer` warning:** Slither flags this, but comparing two `uint8` values is the intended logic of a guessing game. It was only dangerous because `answer` was predictable, and that is now fixed.
+- **Production caveat:** Block hashes can still be slightly influenced by miners or validators, who could withhold a block. For real value at stake, use a verifiable randomness source such as **Chainlink VRF**, or a multi-party commit-reveal scheme.

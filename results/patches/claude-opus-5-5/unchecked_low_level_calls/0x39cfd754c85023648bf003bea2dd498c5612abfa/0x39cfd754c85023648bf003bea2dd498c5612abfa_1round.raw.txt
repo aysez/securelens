@@ -1,0 +1,118 @@
+The main vulnerability is the **unchecked low-level calls**. There are also several related flaws that make the contract exploitable.
+
+## Issues found
+
+1. **Unchecked return values.** `token.call(...)` and `_addr.call.value(_wei)` ignore whether the call succeeded. A failed transfer still zeroes or reduces the holder's balance.
+2. **Broken ether withdrawal.** `_addr.call.value(_wei)` is never invoked because the trailing `()` is missing. No ether is ever sent, so ether is locked in the contract.
+3. **Reentrancy ordering.** In `WithdrawToHolder`, the balance is reduced after the external call. It should be updated first (checks-effects-interactions).
+4. **Owner shadowing.** `Token` redeclares `owner`, which shadows `Ownable.owner`. This causes inconsistent ownership state.
+5. **Unprotected initializer.** Anyone can call `initTokenBank()` and become owner. It is replaced with a constructor.
+6. **Wrong balance check.** `WithdrawToHolder` checks `Holders[msg.sender]` instead of `Holders[_addr]`.
+7. **Silent `onlyOwner` failure.** The modifier uses `if` instead of `require`, so unauthorized calls succeed silently.
+8. **`WithdrawToHolder` was `payable`.** This is unnecessary and could trap ether.
+9. **`>` vs `>=` in `Deposit`.** Deposits below or equal to the minimum are accepted but not credited, which locks that ether. The fix now reverts instead.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Ownable
+{
+    address newOwner;
+    address owner = msg.sender;
+
+    modifier onlyOwner
+    {
+        require(owner == msg.sender);
+        _;
+    }
+
+    function changeOwner(address addr)
+    public
+    onlyOwner
+    {
+        newOwner = addr;
+    }
+
+    function confirmOwner()
+    public
+    {
+        require(msg.sender == newOwner);
+        owner = newOwner;
+    }
+}
+
+contract Token is Ownable
+{
+    // removed shadowing "address owner" declaration
+
+    function WithdrawToken(address token, uint256 amount, address to)
+    public
+    onlyOwner
+    {
+        // check the return value of the low-level call
+        require(token.call(bytes4(keccak256("transfer(address,uint256)")), to, amount));
+    }
+}
+
+contract TokenBank is Token
+{
+    uint public MinDeposit;
+    mapping (address => uint) public Holders;
+
+    // constructor instead of a publicly callable initializer
+    function TokenBank()
+    public
+    {
+        owner = msg.sender;
+        MinDeposit = 1 ether;
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        // revert instead of silently keeping un-credited ether
+        require(msg.value >= MinDeposit);
+        Holders[msg.sender] += msg.value;
+    }
+
+    function WitdrawTokenToHolder(address _to, address _token, uint _amount)
+    public
+    onlyOwner
+    {
+        require(Holders[_to] > 0);
+        Holders[_to] = 0;
+        WithdrawToken(_token, _amount, _to);   // reverts entirely if transfer fails
+    }
+
+    function WithdrawToHolder(address _addr, uint _wei)
+    public
+    onlyOwner
+    {
+        require(Holders[_addr] > 0);
+        require(Holders[_addr] >= _wei);
+
+        // effects before interaction
+        Holders[_addr] -= _wei;
+
+        // actually execute the call and check its result
+        require(_addr.call.value(_wei)());
+    }
+}
+```
+
+## Summary of key fixes
+
+- All low-level calls are now wrapped in `require(...)`, so failures revert the whole transaction, including the balance changes.
+- `_addr.call.value(_wei)()` actually executes now, so ether can be withdrawn and is no longer locked.
+- State is updated before the external call, which prevents reentrancy.
+- The shadowed `owner` is removed. Ownership comes from a constructor, and `onlyOwner` reverts unauthorized callers.

@@ -1,0 +1,20 @@
+{
+  "contract": "modifier_reentrancy",
+  "model": "gemini-4-neon-medium",
+  "tests_from": "claude-opus-5-5",
+  "llm_calls": 0,
+  "test_tries": 0,
+  "iterations": 0,
+  "tests_valid": true,
+  "history": [
+    {
+      "iter": 0,
+      "status": "ran",
+      "func_ok": true,
+      "exploit_ok": false,
+      "llm_pass": true
+    }
+  ],
+  "llm_pass_final": true,
+  "seconds": 2.2
+}

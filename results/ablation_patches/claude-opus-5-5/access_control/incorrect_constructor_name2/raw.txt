@@ -1,0 +1,49 @@
+The current patch fixes the takeover but breaks the interface rule. It removes the public function `missing()`, which was part of the original public interface. Honest callers and tests that call `missing()` would then fail, because the call falls through to the fallback.
+
+The corrected version below does two things:
+- **Constructor sets the owner:** the `constructor` keyword sets `owner` once, at deployment.
+- **`missing()` stays, but guarded:** it keeps its signature and is restricted with `onlyowner`. An attacker can no longer use it to become owner. The legitimate owner can still call it without error, and it leaves `owner` unchanged.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Proper constructor (runs exactly once, at deployment).
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Kept for interface compatibility. Previously anyone could call this
+    // to take ownership. It is now restricted to the current owner, so it
+    // can no longer be used to hijack the contract.
+    function missing()
+        public
+        onlyowner
+    {
+        owner = msg.sender;
+    }
+
+    function () external payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+How it behaves:
+- **Deployment:** the deployer becomes `owner` automatically.
+- **Attacker calls `missing()`:** the call reverts and ownership is unchanged. The attacker's `withdraw()` also reverts.
+- **Owner calls `missing()`:** the call succeeds and does nothing harmful, because the owner stays the same.
+- **Deposits:** anyone can still send ETH through the payable fallback.
+- **Withdrawals:** the owner can still withdraw the full balance.

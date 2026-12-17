@@ -1,0 +1,31 @@
+Here is the fixed contract:
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract demo {
+
+    function transfer(address from, address caddress, address[] _tos, uint v) public returns (bool) {
+        require(_tos.length > 0);
+        require(caddress != address(0));
+
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+
+        for (uint i = 0; i < _tos.length; i++) {
+            // Check the return value of the low-level call; revert the whole batch on failure
+            require(caddress.call(id, from, _tos[i], v));
+        }
+        return true;
+    }
+}
+```
+
+**What was wrong:** `caddress.call(...)` returns a `bool` that tells you whether the call succeeded. The original code ignored it. If any `transferFrom` failed (not enough allowance or balance, a revert in the token, an out-of-gas error), execution carried on and the function still returned `true`. Callers were told every transfer succeeded when some or all did not.
+
+**What changed:**
+1. **The return value is checked.** Each call is wrapped in `require(...)`. If any transfer fails, the whole transaction reverts, so you never get a silent partial batch.
+2. **The token address is checked.** A call to `address(0)` or another non-contract address "succeeds" without doing anything, so a zero address is now rejected.
+
+**Further recommendations (not required by the reported issue):**
+- **Access control:** anyone can call this function and move tokens from any `from` address that has approved this contract. Consider restricting it, for example by requiring `from == msg.sender` or adding an `onlyOwner` modifier.
+- **Tokens that return `false`:** some ERC20 tokens return `false` instead of reverting. The low-level `call` succeeds in that case, so this fix won't catch it. A more robust approach is an interface call such as `require(ERC20(caddress).transferFrom(from, _tos[i], v));`, or a SafeERC20-style wrapper that also decodes the returned data.

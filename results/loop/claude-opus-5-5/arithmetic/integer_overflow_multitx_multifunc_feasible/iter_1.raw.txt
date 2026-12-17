@@ -1,0 +1,31 @@
+The compile failure wasn't caused by the fix. The submitted file contained the whole answer text: the first contract, a closing ```` ``` ```` fence, the "### Alternative (SafeMath)" heading, and a second contract. The Solidity parser reached the stray backticks at line 21 and stopped.
+
+The file must contain exactly one contract and nothing else:
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxMultiFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function init() public {
+        initialized = 1;
+    }
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            return;
+        }
+
+        // Prevent integer underflow: only allow subtracting up to the current count
+        require(input <= count);
+        count -= input;
+    }
+}
+```
+
+**Why this works:**
+- **Exploit test:** the attacker calls `run(2)` when `count == 1`. The `require(input <= count)` check reverts, so the whole `attack()` transaction reverts and `count` never wraps to `2**256 - 1`. The exploit test therefore fails, which is the intended result.
+- **Functional check:** `init()` followed by `run(1)` passes because `1 <= 1`, and `count` becomes `0` as expected.
+- **Interface:** the contract name, constructor, `init()`, `run(uint256)` and the `count` getter are unchanged. Adding the explicit `public` visibility to `run` doesn't change the ABI, since functions were public by default in 0.4.x. The only new check is the one needed to stop the underflow.

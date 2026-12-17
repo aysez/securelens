@@ -1,0 +1,113 @@
+### Summary of Fixes
+1. **Reentrancy in `PrivateDeposit.CashOut`**:
+   - Applied the **Checks-Effects-Interactions** pattern by deducting `balances[msg.sender] -= _am` *before* sending Ether.
+   - Replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)` (which forwards only 2300 gas and automatically reverts on failure).
+   - Added a `nonReentrant` mutex modifier to `CashOut` and `Deposit` to prevent single-function and cross-function reentrancy.
+2. **User-controlled array length in `Log.AddMessage`**:
+   - Replaced the unbounded storage array (`History.push(LastMsg)`) with an event (`MessageAdded`) to log message history without unbounded storage growth or user-controlled array length writes.
+   - Added `onlyOwner` access control to `Log.AddMessage` so arbitrary callers cannot forge log entries.
+3. **Additional security fixes**:
+   - Replaced `tx.origin == owner` with `msg.sender == owner` in `onlyOwner` to prevent phishing attacks.
+   - Changed `if (msg.value >= MinDeposit)` to `require(msg.value >= MinDeposit)` in `Deposit` so deposits below the minimum revert instead of silently locking the sender's Ether.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+    address public owner;
+    bool private locked;
+
+    Log TransferLog;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateDeposit() public
+    {
+        owner = msg.sender;
+        TransferLog = new Log();
+    }
+
+    function setLog(address _lib) public onlyOwner
+    {
+        require(_lib != address(0));
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        require(msg.value >= MinDeposit);
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    nonReentrant
+    {
+        require(_am <= balances[msg.sender]);
+        balances[msg.sender] -= _am;
+        msg.sender.transfer(_am);
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    address public owner;
+
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message public LastMsg;
+
+    event MessageAdded(address indexed Sender, string Data, uint Val, uint Time);
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        MessageAdded(_adr, _data, _val, now);
+    }
+}
+```

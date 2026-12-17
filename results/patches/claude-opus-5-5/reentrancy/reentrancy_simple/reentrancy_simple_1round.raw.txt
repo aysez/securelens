@@ -1,0 +1,38 @@
+**Fix: apply Checks-Effects-Interactions.** Store the amount and zero the balance *before* the external call. If the transfer fails, restore the balance.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Reentrance {
+    mapping (address => uint) userBalance;
+
+    function getBalance(address u) constant returns(uint){
+        return userBalance[u];
+    }
+
+    function addToBalance() payable{
+        userBalance[msg.sender] += msg.value;
+    }
+
+    function withdrawBalance(){
+        uint amount = userBalance[msg.sender];
+        require(amount > 0);
+
+        // Effects: update state BEFORE the external call
+        userBalance[msg.sender] = 0;
+
+        // Interaction: external call last
+        if( ! (msg.sender.call.value(amount)() ) ){
+            // revert state on failure (throw reverts all changes, including the zeroing above)
+            throw;
+        }
+    }
+}
+```
+
+**Why this fixes it:**
+- In the original code, `msg.sender.call.value(...)()` hands control to the caller while `userBalance[msg.sender]` still holds the full amount. A malicious fallback function could call `withdrawBalance()` again, and the same balance would be paid out repeatedly.
+- Now the balance is set to `0` before the call. Any reentrant call to `withdrawBalance()` sees a zero balance and fails at `require(amount > 0)`. This also closes the cross-function paths that Slither flagged: `addToBalance` and `getBalance` see consistent state during the callback.
+- If the call fails, `throw` reverts the whole transaction, including the zeroing, so the user's funds are not lost.
+
+**Optional hardening:** use `msg.sender.transfer(amount);` instead of `call.value`. It forwards only 2300 gas, which prevents reentrancy, and it reverts automatically on failure. Keep the state update before the transfer either way.

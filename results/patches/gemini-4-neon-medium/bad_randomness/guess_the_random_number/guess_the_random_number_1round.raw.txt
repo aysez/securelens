@@ -1,0 +1,77 @@
+### Vulnerabilities Fixed
+
+1. **Weak randomness & exposed on-chain state**: `block.blockhash(block.number - 1)` and `now` are predictable/publicly visible, and `answer` was stored in plaintext on-chain (readable via storage inspection). Replaced with a **commit–reveal** scheme using a salted hash (`keccak256(_answer, _salt)`) generated off-chain.
+2. **Strict equality on `address(this).balance == 0`**: ETH can be force-sent to a contract (e.g., via `selfdestruct`), permanently breaking `isComplete()`. Replaced with an explicit `completed` state flag and a `>=` balance check.
+3. **Strict equality on block-tainted values (`n == answer`)**: Eliminated by removing `now` and `block.blockhash` from answer generation.
+4. **Unprotected ETH transfer to arbitrary user**: Separated guessing, owner-verified reveal, and a pull-based `withdraw()` function restricted to the verified `winner` (following Checks–Effects–Interactions).
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.21;
+
+contract GuessTheRandomNumberChallenge {
+    address public owner;
+    bytes32 private answerHash;
+
+    address public player;
+    uint8 public playerGuess;
+    bool public hasGuessed;
+    bool public completed;
+    address public winner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Pass keccak256(answer, salt) computed off-chain using a secure random generator
+    function GuessTheRandomNumberChallenge(bytes32 _answerHash) public payable {
+        require(msg.value == 1 ether);
+        require(_answerHash != bytes32(0));
+
+        owner = msg.sender;
+        answerHash = _answerHash;
+    }
+
+    function isComplete() public view returns (bool) {
+        return completed;
+    }
+
+    function guess(uint8 n) public payable {
+        require(!completed);
+        require(!hasGuessed);
+        require(msg.value == 1 ether);
+
+        player = msg.sender;
+        playerGuess = n;
+        hasGuessed = true;
+    }
+
+    function reveal(uint8 _answer, bytes32 _salt) public onlyOwner {
+        require(!completed);
+        require(hasGuessed);
+        require(keccak256(_answer, _salt) == answerHash);
+
+        completed = true;
+        if (playerGuess == _answer) {
+            winner = player;
+        } else {
+            winner = owner;
+        }
+    }
+
+    function withdraw() public {
+        require(completed);
+        require(msg.sender == winner);
+
+        uint256 payout = 2 ether;
+        require(address(this).balance >= payout);
+
+        winner = address(0);
+        msg.sender.transfer(payout);
+    }
+}
+```
+
+> **Note:** For production deployments, consider upgrading to a modern Solidity version (`^0.8.x`) and either adding a reveal timeout/refund mechanism (to prevent the owner from refusing to reveal) or using a verifiable randomness oracle such as Chainlink VRF.

@@ -1,0 +1,32 @@
+```solidity
+pragma solidity ^0.4.2;
+
+contract SimpleDAO {
+    mapping(address => uint) public credit;
+
+    function donate(address to) public payable {
+        credit[to] += msg.value;
+    }
+
+    function withdraw(uint amount) public {
+        if (credit[msg.sender] >= amount) {
+            // Update state before the external call.
+            credit[msg.sender] -= amount;
+
+            // Revert all changes if the transfer fails.
+            if (!msg.sender.call.value(amount)()) {
+                throw;
+            }
+        }
+    }
+
+    function queryCredit(address to) public constant returns (uint) {
+        return credit[to];
+    }
+}
+```
+
+**Security fixes**
+- Applies the Checks-Effects-Interactions pattern to prevent reentrancy from exploiting stale balances.
+- Checks the external call's return value and restores the original balance on failure.
+- Preserves Solidity `0.4.2` compatibility and the original contract interface.

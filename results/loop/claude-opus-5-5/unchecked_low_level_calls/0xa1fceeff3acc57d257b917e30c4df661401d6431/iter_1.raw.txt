@@ -1,0 +1,43 @@
+The compile failure didn't come from the logic. Line 33 of the saved `.sol` file is a stray `` ``` ``, meaning the markdown text after the contract ("What Changed", "Limitation" and the code fences) got into the source file. Only the code block below should be saved as the contract file.
+
+I also removed the extra zero-address check on recipients. The task says not to add preconditions beyond what's needed to stop the attack, and that check isn't needed for this fix.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract AirDropContract {
+
+    function AirDropContract() public {
+    }
+
+    modifier validAddress(address addr) {
+        require(addr != address(0x0));
+        require(addr != address(this));
+        _;
+    }
+
+    function transfer(address contract_address, address[] tos, uint[] vs)
+        public
+        validAddress(contract_address)
+        returns (bool)
+    {
+        require(tos.length > 0);
+        require(vs.length > 0);
+        require(tos.length == vs.length);
+
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+
+        for (uint i = 0; i < tos.length; i++) {
+            // Check the low-level call's result; if any transfer fails, the whole batch reverts
+            require(contract_address.call(id, msg.sender, tos[i], vs[i]));
+        }
+        return true;
+    }
+}
+```
+
+How this should play out against the two tests:
+- **Exploit test:** `FailToken.transferFrom` reverts, so the `call` returns `false` and the `require` reverts the transaction. `attacker.attack()` then reverts too, so the exploit test fails, which is what we want.
+- **Functional check:** `GoodToken.transferFrom` succeeds, so the `call` returns `true`. The recipient gets 100 tokens and the call doesn't revert, so the functional check passes.
+
+The public interface is unchanged: same contract name, constructor, and `transfer` signature.

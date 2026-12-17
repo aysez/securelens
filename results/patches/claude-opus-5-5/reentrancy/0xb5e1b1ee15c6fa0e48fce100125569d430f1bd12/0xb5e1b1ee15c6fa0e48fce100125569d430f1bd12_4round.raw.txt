@@ -1,0 +1,122 @@
+## Vulnerabilities
+
+1. **Reentrancy in `CashOut`**: Ether is sent with `msg.sender.call.value(_am)()` before the balance is reduced. A malicious contract's fallback can call `CashOut` again while its balance is still unchanged and drain the bank.
+2. **Unrestricted `Log.AddMessage`**: Anyone can call it and grow `History` without limit. That lets attackers spam or forge the log.
+
+## Fixes
+
+- Apply **Checks-Effects-Interactions**: reduce the balance *before* the external call, and revert if the transfer fails so the deduction is undone.
+- Add a `nonReentrant` mutex as defense in depth, which also blocks cross-function reentrancy into `Deposit`.
+- Restrict `Log.AddMessage` so only its owner (the bank) can call it.
+- Remove `payable` from `CashOut`, since it should not accept ether.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Private_Bank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function Private_Bank(address _log) public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    nonReentrant
+    {
+        require(_am <= balances[msg.sender]);
+
+        // Effects first
+        balances[msg.sender] -= _am;
+
+        // Interaction last; revert everything on failure
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable{}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender;
+    }
+
+    // Allows transferring ownership to the Private_Bank contract after deployment
+    function setOwner(address _newOwner) public onlyOwner
+    {
+        require(_newOwner != address(0));
+        owner = _newOwner;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Deployment
+
+1. Deploy `Log`.
+2. Deploy `Private_Bank` with the `Log` address.
+3. Call `Log.setOwner(<Private_Bank address>)` so only the bank can write log entries.
+
+Alternatively, you can replace the `call.value` with `msg.sender.transfer(_am)`. Its 2300-gas stipend also prevents reentrancy, but it can break withdrawals for recipients that are contracts with more complex fallbacks. The CEI pattern plus the mutex above is the more robust fix.

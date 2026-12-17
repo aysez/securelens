@@ -1,0 +1,64 @@
+### Review of the Current Patched Version
+
+The current patched version breaks compatibility with the original contract's public interface and normal usage:
+1. **Changed constructor signature**: `CryptoRoulette()` was changed to `CryptoRoulette(bytes32 _initialSecretHash)`.
+2. **Changed state variable / struct ABI**: `Game[] public gamesPlayed` was replaced with `mapping(uint256 => Game) public gamesPlayed` and extra struct fields (`timestamp`, `resolved`).
+3. **Broken normal `play()` flow and added preconditions**: `play(uint256)` no longer resolves a guess immediately, blocks subsequent plays until the owner calls a newly added `reveal()` function, and adds new `require` checks (`!gameActive`, `secretHash != bytes32(0)`, `number >= 1`).
+4. **Added preconditions to `kill()`**: Requires `!gameActive` and `totalPendingWithdrawals < 1` and reverts instead of being a no-op when conditions are not met.
+
+The actual vulnerability in the original contract (lines 40–42) is an **uninitialized storage pointer**: `Game game;` defaults to `storage` in Solidity `0.4.19`, pointing to storage slot 0. Writing `game.player = msg.sender` and `game.number = number` overwrites `secretNumber` (slot 0) and `lastPlayed` (slot 1). Declaring `game` in `memory` (`Game memory game;`) completely eliminates the vulnerability while keeping the interface and behavior intact.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract CryptoRoulette {
+
+    uint256 private secretNumber;
+    uint256 public lastPlayed;
+    uint256 public betPrice = 0.1 ether;
+    address public ownerAddr;
+
+    struct Game {
+        address player;
+        uint256 number;
+    }
+    Game[] public gamesPlayed;
+
+    function CryptoRoulette() public {
+        ownerAddr = msg.sender;
+        shuffle();
+    }
+
+    function shuffle() internal {
+        // randomly set secretNumber with a value between 1 and 20
+        secretNumber = uint8(sha3(now, block.blockhash(block.number-1))) % 20 + 1;
+    }
+
+    function play(uint256 number) payable public {
+        require(msg.value >= betPrice && number <= 10);
+
+        Game memory game;
+        game.player = msg.sender;
+        game.number = number;
+        gamesPlayed.push(game);
+
+        if (number == secretNumber) {
+            // win!
+            msg.sender.transfer(this.balance);
+        }
+
+        shuffle();
+        lastPlayed = now;
+    }
+
+    function kill() public {
+        if (msg.sender == ownerAddr && now > lastPlayed + 1 days) {
+            suicide(msg.sender);
+        }
+    }
+
+    function() public payable { }
+}
+```

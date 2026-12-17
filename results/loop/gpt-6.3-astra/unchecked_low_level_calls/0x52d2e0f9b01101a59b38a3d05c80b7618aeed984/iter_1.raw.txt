@@ -1,0 +1,48 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract Token {
+    function transfer(address _to, uint _value)
+        public returns (bool success);
+
+    function balanceOf(address _owner)
+        public constant returns (uint balance);
+}
+
+contract EtherGet {
+    address public owner;
+
+    function EtherGet() public {
+        owner = msg.sender;
+    }
+
+    function withdrawTokens(address tokenContract) public {
+        Token tc = Token(tokenContract);
+        require(tc.transfer(owner, tc.balanceOf(this)));
+    }
+
+    function withdrawEther() public {
+        owner.transfer(this.balance);
+    }
+
+    function getTokens(uint num, address addr) public {
+        if (num == 0) {
+            return;
+        }
+
+        uint size;
+        assembly {
+            size := extcodesize(addr)
+        }
+        require(size > 0);
+
+        for (uint i = 0; i < num; i++) {
+            require(addr.call.value(0 wei)());
+        }
+    }
+}
+```
+
+The contract checks every low-level call result and reverts the entire transaction if any call fails. It preserves the original public accessibility and zero-iteration behavior.
+
+**Important limitation:** The supplied patch already checks the low-level call result. Because the exploit implementation is omitted, its reported success cannot be diagnosed or guaranteed to be prevented from the supplied information. The provided functional tests should pass, but I have not executed them.

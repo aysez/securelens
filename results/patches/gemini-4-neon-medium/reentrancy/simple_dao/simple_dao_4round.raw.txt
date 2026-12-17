@@ -1,0 +1,27 @@
+To fix the reentrancy vulnerability, apply the **Checks-Effects-Interactions** pattern in `withdraw` by deducting `credit[msg.sender]` **before** performing the external call, and revert with `throw` (compatible with `^0.4.2`) if the call fails so the state change is rolled back without writing state after the external call.
+
+```solidity
+pragma solidity ^0.4.2;
+
+contract SimpleDAO {
+    mapping (address => uint) public credit;
+
+    function donate(address to) payable {
+        credit[to] += msg.value;
+    }
+
+    function withdraw(uint amount) {
+        if (credit[msg.sender] >= amount) {
+            credit[msg.sender] -= amount;
+            bool res = msg.sender.call.value(amount)();
+            if (!res) {
+                throw;
+            }
+        }
+    }
+
+    function queryCredit(address to) returns (uint) {
+        return credit[to];
+    }
+}
+```

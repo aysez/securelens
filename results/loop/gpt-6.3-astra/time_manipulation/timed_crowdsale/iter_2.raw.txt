@@ -1,0 +1,25 @@
+The two requirements are incompatible with the supplied tests. The functional check explicitly requires timestamp-dependent behavior, while the purported exploit test only verifies consistent results across callers.
+
+The following contract restores the original functionality and preserves the public interface:
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract TimedCrowdsale {
+    uint256 private constant SALE_DEADLINE = 1546300800;
+
+    function isSaleFinished() public view returns (bool) {
+        return block.timestamp >= SALE_DEADLINE;
+    }
+}
+```
+
+**This restores functionality but does not eliminate timestamp dependence.**
+
+- **Functional check:** Expected to pass.
+- **Caller consistency check:** Expected to pass, which is correct behavior.
+- **Timestamp vulnerability:** Remains.
+
+No contract can guarantee the exact timestamp-based behavior required by the functional test while eliminating dependence on that timestamp without an independent trusted time source.
+
+The security regression test must also be corrected. Its current assertions describe legitimate behavior, so making it fail would introduce a functional defect.

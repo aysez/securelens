@@ -1,0 +1,65 @@
+## Review of the current patch
+
+The current patch does fix the reentrancy. It updates the balance before the external call (Checks-Effects-Interactions) and adds a reentrancy guard. However, it also changes behaviour for honest users in ways the task does not allow:
+
+1. **`withdraw` gains a new revert.** The original used `if (balances[msg.sender] >= _amount)`, so asking for too much simply did nothing. The patch uses `require`, which turns that into a revert. This is a new precondition that is not needed to stop the attack.
+2. **`donate` gains a new overflow `require`.** This is unrelated to the reentrancy bug and adds a new precondition to a function honest users call.
+3. **Failed transfers now revert.** The original never reverted when the transfer failed. It did, however, deduct the balance anyway, so the user silently lost funds. A better fix keeps the non-reverting behaviour and gives the balance back if the transfer fails.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+  mapping(address => uint) public balances;
+
+  // Reentrancy guard: only blocks nested (re-entrant) calls, never a normal call
+  bool private locked;
+
+  modifier nonReentrant() {
+    require(!locked);
+    locked = true;
+    _;
+    locked = false;
+  }
+
+  function donate(address _to) public payable {
+    balances[_to] += msg.value;
+  }
+
+  function balanceOf(address _who) public view returns (uint balance) {
+    return balances[_who];
+  }
+
+  function withdraw(uint _amount) public nonReentrant {
+    // Same check as the original: no revert, just do nothing if funds are insufficient
+    if (balances[msg.sender] >= _amount) {
+      // Effects: deduct the balance BEFORE the external call
+      balances[msg.sender] -= _amount;
+
+      // Interactions: external call last
+      if (!msg.sender.call.value(_amount)()) {
+        // The transfer failed, so give the balance back (no funds are lost)
+        balances[msg.sender] += _amount;
+      }
+    }
+  }
+
+  function() public payable {}
+}
+```
+
+## Why this is correct
+
+- **The attack is stopped.** The balance is reduced before control passes to `msg.sender`. If the attacker re-enters `withdraw`, it either sees the already-reduced balance or hits the `locked` guard. Either way, it cannot withdraw more than it deposited, and the balance cannot underflow.
+- **Restoring the balance on failure is safe.** If the call fails, everything the callee did during that call is rolled back. Adding `_amount` back therefore just returns the exact deduction made a moment earlier.
+- **Honest users see the same behaviour as before:**
+  - `donate` is unchanged.
+  - `balanceOf` is unchanged.
+  - The fallback function is unchanged.
+  - A `withdraw` with too little balance is still a silent no-op.
+  - A successful `withdraw` sends the Ether and reduces the balance, as before.
+- **The only new check is the reentrancy guard.** It can only fail during a nested call, which is exactly the attack path.
+- **The public interface is unchanged.** `locked` is private.

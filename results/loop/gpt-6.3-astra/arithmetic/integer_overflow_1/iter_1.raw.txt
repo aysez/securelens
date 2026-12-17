@@ -1,0 +1,19 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract Overflow {
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        uint newBalance = sellerBalance + value;
+        require(newBalance >= sellerBalance);
+
+        sellerBalance = newBalance;
+        return true;
+    }
+}
+```
+
+The contract prevents unsigned integer overflow and preserves the public interface and legitimate deposit behavior.
+
+**The reported exploit result is a test classification error.** The existing patch already prevents overflow. The supplied second test checks ordinary deposits and balance monotonicity, so it should pass on a secure implementation. Making it fail would require breaking legitimate behavior, contrary to your requirements.

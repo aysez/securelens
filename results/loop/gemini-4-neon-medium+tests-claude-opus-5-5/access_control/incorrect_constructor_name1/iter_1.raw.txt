@@ -1,0 +1,37 @@
+To fix the vulnerability while preserving the public interface required for compilation with the test suite:
+
+1. Add a proper `constructor() public` to initialize `owner = msg.sender` at deployment time.
+2. Keep `IamMissing() public` so the contract's public interface remains unchanged, but restrict it with `onlyowner` so unauthorized callers (such as `IncorrectConstructorAttack`) cannot hijack ownership.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function IamMissing()
+        public
+        onlyowner
+    {
+        owner = msg.sender;
+    }
+
+    function () public payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```

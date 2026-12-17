@@ -1,0 +1,45 @@
+### Vulnerability
+The contract is vulnerable to **Denial of Service (DoS) with Block Gas Limit (SWC-128)**:
+1. **Expensive array reset:** Once `listAddresses.length` reaches `>= 1500`, `listAddresses = new address[](0)` must clear every storage slot in the dynamic array in a single transaction, which can exceed the block gas limit and permanently brick the function.
+2. **Gas-heavy fixed loop:** Pushing 350 addresses into storage in a single call consumes a very large amount of gas per transaction and risks exceeding the block gas limit.
+
+### Fixed Contract
+Use a round/generation counter with a mapping so resetting the list is an **O(1)** operation, and cap the number of insertions per call to a safe batch size:
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosOneFunc {
+    uint256 public constant MAX_LENGTH = 1500;
+    uint256 public constant MAX_BATCH_SIZE = 50;
+
+    uint256 public currentRound;
+    uint256 public listLength;
+    mapping(uint256 => mapping(uint256 => address)) private listAddresses;
+
+    function ifillArray(uint256 count) public returns (bool) {
+        if (listLength < MAX_LENGTH) {
+            require(count > 0 && count <= MAX_BATCH_SIZE, "Invalid batch size");
+
+            uint256 remaining = MAX_LENGTH - listLength;
+            uint256 iterations = count < remaining ? count : remaining;
+
+            for (uint256 i = 0; i < iterations; i++) {
+                listAddresses[currentRound][listLength] = msg.sender;
+                listLength++;
+            }
+            return true;
+        } else {
+            // O(1) reset instead of clearing a large dynamic array
+            currentRound++;
+            listLength = 0;
+            return false;
+        }
+    }
+
+    function getAddress(uint256 index) public view returns (address) {
+        require(index < listLength, "Index out of bounds");
+        return listAddresses[currentRound][index];
+    }
+}
+```

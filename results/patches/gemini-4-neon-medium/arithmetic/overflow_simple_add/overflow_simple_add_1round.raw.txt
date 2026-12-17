@@ -1,0 +1,20 @@
+The vulnerability is an **integer overflow** in `balance += deposit`. In Solidity versions prior to `0.8.0`, unsigned integer arithmetic wraps around silently on overflow instead of reverting.
+
+### Fixed Contract
+
+```solidity
+pragma solidity 0.4.25;
+
+contract Overflow_Add {
+    uint public balance = 1;
+
+    function add(uint256 deposit) public {
+        uint256 newBalance = balance + deposit;
+        require(newBalance >= balance, "Integer overflow");
+        balance = newBalance;
+    }
+}
+```
+
+### What Changed
+- Added an overflow check (`require(newBalance >= balance, "Integer overflow")`) before updating `balance`, ensuring the transaction reverts if `balance + deposit` wraps around `uint256` max. (Alternatively, upgrading to Solidity `>=0.8.0` provides built-in checked arithmetic by default.)

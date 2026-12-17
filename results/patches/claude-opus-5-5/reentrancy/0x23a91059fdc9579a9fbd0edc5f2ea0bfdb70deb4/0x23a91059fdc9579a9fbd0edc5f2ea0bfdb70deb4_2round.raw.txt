@@ -1,0 +1,100 @@
+# Fixed `PrivateBank` contract
+
+The scanner reported two problems. A third issue in the design also needed fixing.
+
+1. **Reentrancy in `CashOut`.** The contract sent Ether with `msg.sender.call.value(_am)()` and only reduced the balance afterwards. An attacker's fallback function could call `CashOut` again before the balance changed and drain the contract. The fix reduces the balance first, then sends with `transfer`, which forwards only 2300 gas and reverts if the send fails.
+2. **Anyone could write to the `Log` history.** `AddMessage` was public, so anyone could push entries and grow `History` without limit. Now only the bank that owns the log can write to it.
+3. **The log contract was untrusted.** The constructor accepted any `_log` address. This is a known honeypot pattern: the deployer passes a contract whose `AddMessage` reverts on `"CashOut"`, so nobody else can withdraw. The bank now creates its own `Log`, so the code is known.
+4. **Small deposits were kept silently.** Deposits below `MinDeposit` were accepted but never credited. They now revert, and the plain fallback no longer accepts Ether.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public {
+        owner = msg.sender;   // the PrivateBank that deploys this log
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log public TransferLog;
+
+    function PrivateBank() public
+    {
+        // Deploy a trusted Log instead of accepting an arbitrary address
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value >= MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects (state updated BEFORE the external call)
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction (limited gas, reverts on failure)
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable
+    {
+        revert();   // force users to go through Deposit()
+    }
+}
+```
+
+## What changed
+
+- **Order in `CashOut`:** it now checks the request, updates the balance and log, and only then sends Ether. A reentrant call sees the already-reduced balance, so it cannot withdraw twice.
+- **`transfer` instead of `call.value()`:** `transfer` gives the recipient only 2300 gas and reverts the whole withdrawal if the send fails, so a failed send leaves the balance unchanged.
+- **`onlyOwner` on `Log.AddMessage`:** only the bank can add entries, so outsiders cannot inflate the `History` array.
+- **`new Log()` in the constructor:** the bank's withdrawals can't be blocked by a hidden malicious logger.
+- **`require` in `Deposit` and a reverting fallback:** Ether is never accepted without being credited to the sender.

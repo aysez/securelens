@@ -1,0 +1,103 @@
+## Issues and fixes
+
+1. **Reentrancy in `CashOut`**: The balance was reduced only *after* the external `call.value()`, so a malicious contract could re-enter `CashOut` and drain funds. **Fix:** apply Checks-Effects-Interactions. The balance is now deducted before the transfer, and the transfer reverts if it fails.
+2. **Unrestricted `Log.AddMessage`**: Anyone could call it and grow `History` without limit. **Fix:** only the `PrivateDeposit` contract that created the log can write to it.
+3. **`tx.origin` authentication**: `tx.origin` can be phished through an intermediary contract. **Fix:** use `msg.sender`.
+4. **Swappable logger (honeypot pattern)**: `setLog` let the owner replace the logger with a malicious contract that reverts on `CashOut`, trapping user funds. **Fix:** remove `setLog` and make the logger fixed.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+    address public owner;
+
+    Log TransferLog;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);           // was tx.origin
+        _;
+    }
+
+    function PrivateDeposit() public
+    {
+        owner = msg.sender;
+        TransferLog = new Log();                // logger fixed at deployment; setLog removed
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value >= MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects (state updated BEFORE external interaction)
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction
+        msg.sender.transfer(_am);               // reverts everything on failure
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+    Message LastMsg;
+
+    address public depositContract;
+
+    function Log() public
+    {
+        depositContract = msg.sender;           // the PrivateDeposit that deployed it
+    }
+
+    modifier onlyDepositContract() {
+        require(msg.sender == depositContract);
+        _;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyDepositContract
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Notes
+
+- **Reentrancy:** The balance is now reduced before any ETH leaves the contract. A re-entrant call would see the already-reduced balance. `transfer` also forwards only 2300 gas, which adds a second layer of protection.
+- **Failed transfers:** If the transfer fails, the whole transaction reverts, including the balance deduction, so no funds are lost.
+- **Log growth:** `History` can now grow only through real deposits (each at least 1 ETH) and real withdrawals, so arbitrary users can't spam it.
+- **Alternative:** If you need to keep `.call.value()` (for example, so the recipient gets more than 2300 gas), keep the same order and use `require(msg.sender.call.value(_am)());`. Adding a reentrancy-guard mutex would make it safer still.

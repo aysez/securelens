@@ -1,0 +1,28 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function Constructor() public onlyowner {
+        owner = msg.sender;
+    }
+
+    function() external payable {}
+
+    function withdraw() public onlyowner {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+The actual constructor initializes ownership at deployment. The original public `Constructor()` function is retained for interface compatibility but restricted to the owner, preventing unauthorized ownership changes. Deposits and owner withdrawals remain unchanged.

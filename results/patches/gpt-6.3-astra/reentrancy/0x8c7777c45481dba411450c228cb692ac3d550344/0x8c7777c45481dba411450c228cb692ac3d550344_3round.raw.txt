@@ -1,0 +1,90 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping(address => uint256) public balances;
+
+    Log TransferLog;
+
+    uint256 public MinDeposit = 1 ether;
+
+    bool private locked = false;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function ETH_VAULT(address _log) public
+    {
+        require(_log != address(0));
+        TransferLog = Log(_log);
+    }
+
+    function Deposit() public payable nonReentrant
+    {
+        require(msg.value > MinDeposit);
+
+        uint256 newBalance = balances[msg.sender] + msg.value;
+        require(newBalance >= balances[msg.sender]);
+
+        balances[msg.sender] = newBalance;
+
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint256 _am) public nonReentrant
+    {
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Update the balance before transferring Ether.
+        balances[msg.sender] -= _am;
+
+        // Revert the entire transaction if the transfer fails.
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable
+    {
+        Deposit();
+    }
+}
+
+contract Log
+{
+    event Message(
+        address indexed Sender,
+        uint256 Val,
+        string Data,
+        uint256 Time
+    );
+
+    function AddMessage(
+        address _adr,
+        uint256 _val,
+        string _data
+    )
+        public
+    {
+        Message(_adr, _val, _data, now);
+    }
+}
+```
+
+### Vulnerabilities fixed
+
+- **Reentrancy:** Updates balances before transferring Ether, following the Checks-Effects-Interactions pattern.
+- **Cross-function reentrancy:** Applies a shared `nonReentrant` modifier to both `Deposit()` and `CashOut()`.
+- **Uncontrolled array growth:** Replaces `History.push(LastMsg)` with event-based logging.
+- **Integer overflow:** Adds an explicit overflow check when updating deposit balances.
+- **Failed transfers:** Uses `require()` to revert the transaction and restore the balance if an Ether transfer fails.
+- **Uncredited deposits:** Routes fallback payments through `Deposit()` and rejects deposits below or equal to the minimum.
+
+**Compatibility note:** The contract retains Solidity `^0.4.19`. Transaction history is now accessible through blockchain event logs instead of the `History` array. The code has not been compiled or tested.

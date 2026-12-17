@@ -1,0 +1,31 @@
+### Review
+
+The current patched version correctly fixes the `ACCESS_CONTROL` (SWC-112) vulnerability:
+
+- **Vulnerability removed:** Adding the `onlyOwner` modifier to `forward` prevents unauthorized callers from executing arbitrary code via `delegatecall` in the `Proxy` contract's storage context (such as overwriting `owner` or calling `selfdestruct`).
+- **Behaviour & interface preserved:** The contract name, constructor, and `forward(address,bytes)` public interface are unchanged, and no unnecessary preconditions are added—the owner can still invoke `forward` as before.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+
+    address owner;
+
+    modifier onlyOwner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function forward(address callee, bytes _data) public onlyOwner {
+        require(callee.delegatecall(_data));
+    }
+
+}
+```

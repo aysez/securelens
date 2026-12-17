@@ -1,0 +1,26 @@
+The patch is mostly right. The `require` around `caddress.call(...)` is the actual fix: a failing transfer now reverts the whole batch instead of failing silently. The one problem is the length check.
+
+**Problem with `require(_tos.length == v.length)`:** this is a new precondition that changes behaviour for honest users. In the original contract, a caller could pass a `v` array longer than `_tos` and it worked, because the extra values were ignored. The patch now rejects those calls. It also isn't needed for safety: Solidity 0.4.x already checks array bounds, so if `v` is shorter than `_tos`, `v[i]` reverts on its own. I removed the line.
+
+**Why I didn't add `onlyOwner`:** the open access is how this batch-transfer helper is meant to work, and it isn't the reported bug (UNCHECKED_LL_CALLS). Adding an owner check would block every honest caller except the owner, which breaks the rule against new preconditions. Any approval risk sits with the token holders who approve this contract to spend their tokens.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract EBU {
+
+    function transfer(address from, address caddress, address[] _tos, uint[] v) public returns (bool) {
+        require(_tos.length > 0);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        for (uint i = 0; i < _tos.length; i++) {
+            // Fix: check the low-level call result; revert the batch if any transfer fails
+            require(caddress.call(id, from, _tos[i], v[i]));
+        }
+        return true;
+    }
+}
+```
+
+**What this means for your regression tests:**
+- **The bug is fixed:** if any `transferFrom` reverts (for example, not enough allowance or balance), the whole `transfer` call reverts, so no transfers are left half-done.
+- **Normal use still works:** the public interface is the same and valid calls behave exactly as before. That includes calls where `v.length >= _tos.length`.

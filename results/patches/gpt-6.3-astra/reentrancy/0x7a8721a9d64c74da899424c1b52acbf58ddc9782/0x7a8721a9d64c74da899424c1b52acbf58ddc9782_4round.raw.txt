@@ -1,0 +1,95 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit {
+    mapping(address => uint256) public balances;
+
+    uint256 public MinDeposit = 1 ether;
+    address public owner;
+
+    Log public TransferLog;
+
+    bool private locked = false;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateDeposit() public {
+        owner = msg.sender;
+        TransferLog = new Log();
+    }
+
+    function setLog(address _lib) public onlyOwner nonReentrant {
+        require(_lib != address(0));
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit() public payable nonReentrant {
+        require(msg.value >= MinDeposit);
+
+        uint256 newBalance = balances[msg.sender] + msg.value;
+        require(newBalance >= balances[msg.sender]);
+
+        balances[msg.sender] = newBalance;
+
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint256 _am) public nonReentrant {
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Update state before external calls.
+        balances[msg.sender] -= _am;
+
+        // Revert the entire transaction if the transfer fails.
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable {
+        Deposit();
+    }
+}
+
+contract Log {
+    event Message(
+        address indexed Sender,
+        string Data,
+        uint256 Val,
+        uint256 Time
+    );
+
+    function AddMessage(
+        address _adr,
+        uint256 _val,
+        string _data
+    ) public {
+        Message(_adr, _data, _val, now);
+    }
+}
+```
+
+### Security fixes
+
+- **Reentrancy:** Updates balances before transferring Ether, following the Checks-Effects-Interactions pattern.
+- **Cross-function reentrancy:** Adds a shared `nonReentrant` modifier to `Deposit`, `CashOut`, and `setLog`.
+- **Uncontrolled array growth:** Replaces `History.push(LastMsg)` with event-based logging, eliminating unbounded storage growth.
+- **Authorization:** Replaces `tx.origin` with `msg.sender` to prevent phishing-based authorization attacks.
+- **Integer overflow:** Validates balance additions because Solidity 0.4.19 lacks automatic overflow protection.
+- **Failed transfers:** Reverts the transaction if an Ether transfer fails.
+- **Uncredited deposits:** Routes fallback payments through `Deposit()`.
+
+**Compatibility note:** The contract retains Solidity `^0.4.19`. Logging now uses events instead of the public `History` array. The owner-configurable external logger remains a trusted dependency and could block transactions by reverting.
+
+The code has not been compiled or tested, as requested.

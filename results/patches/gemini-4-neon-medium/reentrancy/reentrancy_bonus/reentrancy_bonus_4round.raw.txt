@@ -1,0 +1,35 @@
+### Vulnerabilities Fixed
+
+1. **Reentrancy (`getFirstWithdrawalBonus`)**: Moved `claimedBonus[msg.sender] = true;` **before** the external call to `withdrawReward` (following the Checks-Effects-Interactions pattern), preventing an attacker from re-entering `getFirstWithdrawalBonus` to claim the bonus multiple times.
+2. **Arbitrary ETH Send (`withdrawReward` / `getFirstWithdrawalBonus`)**: Restricted `recipient` to `msg.sender` (`require(recipient == msg.sender);`) and sent ETH directly to `msg.sender` using `transfer` instead of an unrestricted low-level `call.value` to an arbitrary address.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+
+    function withdrawReward(address recipient) public {
+        require(recipient == msg.sender);
+
+        uint amountToWithdraw = rewardsForA[msg.sender];
+        rewardsForA[msg.sender] = 0;
+
+        msg.sender.transfer(amountToWithdraw);
+    }
+
+    function getFirstWithdrawalBonus(address recipient) public {
+        require(recipient == msg.sender);
+        require(!claimedBonus[msg.sender]);
+
+        claimedBonus[msg.sender] = true;
+        rewardsForA[msg.sender] += 100;
+
+        withdrawReward(msg.sender);
+    }
+}
+```

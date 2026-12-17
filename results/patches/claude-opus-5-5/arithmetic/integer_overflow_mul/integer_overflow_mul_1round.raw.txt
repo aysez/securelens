@@ -1,0 +1,35 @@
+**Vulnerability:** `count *= input` can overflow. Solidity 0.4.x has no built-in overflow checks, so a large `input` makes the result wrap around silently. For example, `count = 2` and `input = 2**255` gives `count = 0`.
+
+**Fix:** Use a SafeMath-style multiplication that checks the result and reverts on overflow.
+
+```solidity
+pragma solidity ^0.4.19;
+
+library SafeMath {
+    function mul(uint256 a, uint256 b) internal pure returns (uint256) {
+        if (a == 0) {
+            return 0;
+        }
+        uint256 c = a * b;
+        require(c / a == b);
+        return c;
+    }
+}
+
+contract IntegerOverflowMul {
+    using SafeMath for uint256;
+
+    uint public count = 2;
+
+    function run(uint256 input) public {
+        count = count.mul(input);
+    }
+}
+```
+
+**How it works:**
+- `mul` computes `a * b`, then checks that `c / a == b`. If the multiplication wrapped around, this check fails and `require` reverts the transaction, so the state stays unchanged.
+- The `a == 0` early return prevents a division by zero in the check.
+- `using SafeMath for uint256` lets you call `count.mul(input)` directly on the value.
+
+If you can upgrade the compiler to Solidity `^0.8.0`, arithmetic overflow checks are built in. There, plain `count *= input;` reverts automatically on overflow.

@@ -1,0 +1,30 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.25;
+
+contract Roulette {
+uint public pastBlockTime; 
+
+constructor() public payable {} 
+
+
+function () public payable {
+require(msg.value == 10 ether); 
+
+require(now != pastBlockTime); 
+
+pastBlockTime = now;
+if(now % 15 == 0) { 
+msg.sender.transfer(this.balance);
+}
+}
+}"
+Errors:
+- Roulette.fallback() (shared/time_manipulation/roulette.sol#15-24) sends eth to arbitrary user
+	Dangerous calls:
+	- msg.sender.transfer(this.balance) (shared/time_manipulation/roulette.sol#22)
+
+- Roulette.fallback() (shared/time_manipulation/roulette.sol#15-24) uses a weak PRNG: "now % 15 == 0 (shared/time_manipulation/roulette.sol#21)" 
+
+- Roulette.fallback() (shared/time_manipulation/roulette.sol#15-24) uses a dangerous strict equality:
+	- now % 15 == 0 (shared/time_manipulation/roulette.sol#21)
+

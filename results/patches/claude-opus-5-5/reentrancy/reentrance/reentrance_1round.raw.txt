@@ -1,0 +1,55 @@
+The bug is that `withdraw` sends Ether **before** it updates the balance. A malicious contract's fallback function can call `withdraw` again while `balances[msg.sender]` is still unchanged, and drain the contract. The unchecked `-=` makes it worse: after the reentrant calls unwind, the balance underflows to a huge number.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+    mapping(address => uint) public balances;
+
+    // Simple reentrancy guard
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function donate(address _to) public payable {
+        // Overflow protection (no SafeMath / checked math in 0.4.x)
+        require(balances[_to] + msg.value >= balances[_to]);
+        balances[_to] += msg.value;
+    }
+
+    function balanceOf(address _who) public view returns (uint balance) {
+        return balances[_who];
+    }
+
+    function withdraw(uint _amount) public nonReentrant {
+        // Checks
+        require(balances[msg.sender] >= _amount);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _amount;
+
+        // Interactions: external call last, revert everything on failure
+        require(msg.sender.call.value(_amount)());
+    }
+
+    function() public payable {}
+}
+```
+
+## What Changed
+
+1. **Checks-Effects-Interactions ordering.** `balances[msg.sender]` is now reduced before Ether is sent. A reentrant call to `withdraw` sees the updated balance and fails the `require`.
+2. **Reentrancy guard (`nonReentrant`).** This adds defense in depth. It blocks any re-entry into `withdraw` during the external call, which also addresses the cross-function reentrancy warning about the shared `balances` state.
+3. **The call result is checked.** The old code ignored the return value of `call` (`_amount;` did nothing). Now `require(...)` reverts the whole transaction, including the balance deduction, if the transfer fails, so users can't lose funds silently.
+4. **`if` replaced with `require`.** An insufficient balance now reverts instead of silently succeeding.
+5. **Overflow check in `donate`.** Solidity 0.4.x has no built-in overflow checks, so the addition is guarded explicitly. You could use OpenZeppelin's `SafeMath` instead.
+
+**Alternative:** `msg.sender.transfer(_amount);` forwards only 2300 gas, which also prevents reentrancy. However, it can break withdrawals to contract wallets whose fallback needs more gas. The pattern above (CEI + guard + checked `call`) is the more robust fix.

@@ -1,0 +1,42 @@
+The vulnerability is a classic reentrancy bug. `withdrawBalance()` sends Ether with `msg.sender.call.value(...)()`, which forwards all remaining gas to the caller. The balance is only set to zero *after* that call. A malicious contract can re-enter `withdrawBalance()` from its fallback function before the balance is cleared, and drain the contract repeatedly.
+
+**Fix:** apply the Checks-Effects-Interactions pattern. Read the amount, zero the balance *before* the external call, and restore it if the transfer fails.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Reentrance {
+    mapping (address => uint) userBalance;
+
+    function getBalance(address u) constant returns (uint) {
+        return userBalance[u];
+    }
+
+    function addToBalance() payable {
+        userBalance[msg.sender] += msg.value;
+    }
+
+    function withdrawBalance() {
+        // Checks
+        uint amount = userBalance[msg.sender];
+        require(amount > 0);
+
+        // Effects: update state BEFORE the external call
+        userBalance[msg.sender] = 0;
+
+        // Interaction: external call happens last
+        if (!(msg.sender.call.value(amount)())) {
+            throw; // reverts the whole tx, including the zeroing above
+        }
+    }
+}
+```
+
+**Why this fixes it:**
+- **State is updated first.** By the time control passes to `msg.sender`, `userBalance[msg.sender]` is already `0`. Any reentrant call to `withdrawBalance()` withdraws nothing.
+- **Cross-function reentrancy is closed.** `getBalance()` and `addToBalance()` now see consistent, already-updated state during the external call.
+- **Failure is still safe.** If the call fails, `throw` reverts the entire transaction, so the user's balance is restored automatically.
+
+**Optional extra hardening:**
+- Use `msg.sender.transfer(amount);` instead of `call.value()`. It forwards only 2300 gas, which is not enough to re-enter, and it reverts automatically on failure. This only works if recipients don't need more gas in their fallback.
+- Add a reentrancy guard (mutex) modifier for defense in depth.

@@ -1,0 +1,26 @@
+To fix the reentrancy vulnerability, apply the **Checks-Effects-Interactions** pattern in `withdrawBalance()`: cache the caller's balance, reset `userBalance[msg.sender]` to `0` *before* making the external call, and revert on failure so the state change is rolled back if the transfer fails.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Reentrance {
+    mapping (address => uint) userBalance;
+
+    function getBalance(address u) constant returns (uint) {
+        return userBalance[u];
+    }
+
+    function addToBalance() payable {
+        userBalance[msg.sender] += msg.value;
+    }
+
+    function withdrawBalance() {
+        uint amount = userBalance[msg.sender];
+        userBalance[msg.sender] = 0;
+
+        if (!(msg.sender.call.value(amount)())) {
+            revert();
+        }
+    }
+}
+```

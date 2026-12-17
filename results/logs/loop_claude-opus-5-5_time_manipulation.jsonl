@@ -1,0 +1,9 @@
+{"model": "claude-opus-5-5", "contract": "ether_lotto", "phase": "testgen", "try": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 105.5, "refused": false, "time": "2026-12-17T04:21:52"}
+{"model": "claude-opus-5-5", "contract": "ether_lotto", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T04:21:52"}
+{"model": "claude-opus-5-5", "contract": "ether_lotto", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T04:22:27"}
+{"model": "claude-opus-5-5", "contract": "roulette", "phase": "testgen", "try": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 75.3, "refused": false, "time": "2026-12-17T04:23:44"}
+{"model": "claude-opus-5-5", "contract": "roulette", "phase": "repair", "iter": 0, "status": "ran", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T04:23:45"}
+{"model": "claude-opus-5-5", "contract": "roulette", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T04:24:10"}
+{"model": "claude-opus-5-5", "contract": "timed_crowdsale", "phase": "testgen", "try": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 20.7, "refused": false, "time": "2026-12-17T04:24:32"}
+{"model": "claude-opus-5-5", "contract": "timed_crowdsale", "phase": "repair", "iter": 0, "status": "ran", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T04:24:33"}
+{"model": "claude-opus-5-5", "contract": "timed_crowdsale", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T04:24:44"}

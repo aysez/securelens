@@ -1,0 +1,78 @@
+The current patch removes the unsafe `delegatecall`, but it also changes the public interface and restricts withdrawals to the owner. The following correction restores the original constructor, both contract names, public state variables, and unrestricted withdrawals while eliminating execution of external code in the balance contract’s storage context.
+
+```solidity
+pragma solidity ^0.4.22;
+
+contract FibonacciBalance {
+
+    address public fibonacciLibrary;
+    uint public calculatedFibNumber;
+    uint public start = 3;
+    uint public withdrawalCounter;
+
+    constructor(address _fibonacciLibrary) public payable {
+        fibonacciLibrary = _fibonacciLibrary;
+    }
+
+    function withdraw() public {
+        withdrawalCounter += 1;
+
+        calculatedFibNumber = fibonacci(withdrawalCounter);
+
+        msg.sender.transfer(calculatedFibNumber * 1 ether);
+    }
+
+    function fibonacci(uint n) internal view returns (uint) {
+        uint a = start;
+        uint b = start + 1;
+
+        if (n == 0) {
+            return a;
+        }
+
+        for (uint i = 1; i < n; i++) {
+            uint next = a + b;
+            a = b;
+            b = next;
+        }
+
+        return b;
+    }
+
+    // Forward calls without granting access to this contract's storage.
+    function() public {
+        require(fibonacciLibrary.call(msg.data));
+    }
+}
+
+contract FibonacciLib {
+
+    uint public start;
+    uint public calculatedFibNumber;
+
+    function setStart(uint _start) public {
+        start = _start;
+    }
+
+    function setFibonacci(uint n) public {
+        calculatedFibNumber = fibonacci(n);
+    }
+
+    function fibonacci(uint n) internal returns (uint) {
+        if (n == 0) return start;
+        else if (n == 1) return start + 1;
+        else return fibonacci(n - 1) + fibonacci(n - 2);
+    }
+}
+```
+
+**Key corrections**
+
+- Removes both unsafe `delegatecall` operations.
+- Restores the original constructor signature and public getters.
+- Allows any user to withdraw, with payment going to `msg.sender`.
+- Preserves the intended Fibonacci withdrawal sequence of 4, 7, 11, 18 ETH and so on.
+- Preserves fallback forwarding through ordinary `call`, isolating library storage from balance contract storage.
+- Introduces no additional access restrictions or withdrawal preconditions.
+
+The necessary behavioral difference is that forwarded library calls now modify the library’s own storage. They can no longer overwrite the balance contract’s state, which eliminates the original vulnerability.

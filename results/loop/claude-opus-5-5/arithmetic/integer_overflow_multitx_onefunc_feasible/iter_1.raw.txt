@@ -1,0 +1,35 @@
+The compile error happened because the previous answer put markdown text (the "### Alternative" heading and a second code fence) inside the `.sol` file. The parser hit a stray backtick at line 17. The fix itself was correct. Below is a single, clean Solidity file with nothing else in it:
+
+```solidity
+/*
+ * @source: https://github.com/ConsenSys/evm-analyzer-benchmark-suite
+ * @author: Suhabe Bugrara
+ * @vulnerable_at_lines: 22
+ */
+
+//Multi-transactional, single function
+//Arithmetic instruction reachable
+
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxOneFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            initialized = 1;
+            return;
+        }
+        // Prevent underflow: only subtract when the result stays non-negative
+        require(input <= count);
+        count -= input;
+    }
+}
+```
+
+How it behaves against the tests:
+- **Functional check:** `run(0)` initializes the contract and `count` stays 1. Then `run(1)` passes the check because 1 ≤ 1, and `count` becomes 0. The test passes.
+- **Exploit:** `run(0)` initializes the contract. Then `run(2)` fails `require(2 <= 1)` and reverts, which also reverts the attacker's whole `attack()` transaction. `count` never wraps to 2²⁵⁶−1, so the exploit test fails as intended.
+
+The public interface is unchanged: same contract name, no constructor, and the same public `count` and `run(uint256)`. The only new check is the one needed to stop the underflow.

@@ -1,0 +1,52 @@
+The compilation failed because the patch removed the public `Constructor()` function. That function is part of the contract's original public interface, and the attacker contract still calls it, so it no longer compiles.
+
+The fix is to keep `Constructor()` but make it harmless:
+- **Real constructor:** a `constructor()` sets `owner` once, at deployment.
+- **Legacy `Constructor()`:** it stays in the interface but is guarded by `onlyowner`, so nobody else can take ownership. For the owner it just sets `owner` to the owner again, which changes nothing.
+
+```solidity
+/*
+ * @source: https://smartcontractsecurity.github.io/SWC-registry/docs/SWC-118#incorrect-constructor-name2sol
+ * @author: Ben Perez
+ * @vulnerable_at_lines: 17
+ */
+
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Real constructor: runs exactly once, at deployment.
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Legacy function kept for interface compatibility.
+    // It can no longer be used to take ownership: only the current owner
+    // may call it, and it simply re-assigns the owner to itself.
+    function Constructor()
+        public
+        onlyowner
+    {
+        owner = msg.sender;
+    }
+
+    function () external payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+Expected test results:
+- **Exploit test fails:** `owner` is set to the deployer at deployment. The attacker's call to `target.Constructor()` reverts because of `onlyowner`. Even without that guard, `withdraw()` would revert for the attacker. The funds stay in the contract.
+- **Functional check passes:** deposits through the payable fallback work as before. The interface is unchanged: the same contract name, a constructor with no parameters, and the same `Constructor()`, `withdraw()` and fallback functions.

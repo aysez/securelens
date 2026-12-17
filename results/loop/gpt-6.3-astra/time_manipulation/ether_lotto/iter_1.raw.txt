@@ -1,0 +1,70 @@
+The following self-contained contract preserves the original Solidity version, zero-argument constructor, and public interface. It removes timestamp-based randomness by resolving each ticket using a future block hash on a subsequent play.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract EtherLotto {
+
+    uint constant TICKET_AMOUNT = 10;
+    uint constant FEE_AMOUNT = 1;
+
+    address public bank;
+    uint public pot;
+
+    address private pendingPlayer;
+    uint private drawBlock;
+
+    function EtherLotto() public {
+        bank = msg.sender;
+    }
+
+    function play() public payable {
+        require(msg.value == TICKET_AMOUNT);
+
+        // Resolve the previous ticket using a block that was
+        // unknown when that ticket was purchased.
+        if (pendingPlayer != address(0)) {
+            require(block.number > drawBlock);
+
+            bytes32 drawHash = block.blockhash(drawBlock);
+
+            // Expired block hashes must never determine a winner.
+            if (drawHash != bytes32(0)) {
+                uint random = uint(keccak256(
+                    drawHash,
+                    pendingPlayer,
+                    drawBlock
+                )) % 2;
+
+                if (random == 0) {
+                    address winner = pendingPlayer;
+                    uint prize = pot - FEE_AMOUNT;
+
+                    pot = 0;
+                    pendingPlayer = address(0);
+                    drawBlock = 0;
+
+                    bank.transfer(FEE_AMOUNT);
+                    winner.transfer(prize);
+                }
+            }
+        }
+
+        // Register the new ticket for a future draw.
+        pot += msg.value;
+        pendingPlayer = msg.sender;
+        drawBlock = block.number + 1;
+    }
+}
+```
+
+**Compatibility with the supplied tests**
+
+- Requires no external dependencies.
+- Supports `EtherLotto.deploy()` without arguments.
+- Preserves `bank()`, `pot()`, and `play()`.
+- The first valid purchase leaves both the pot and contract balance at 10 wei.
+- Rejects incorrect ticket amounts.
+- Removes all dependence on `block.timestamp`.
+
+**Limitations:** Settlement is asynchronous, and expired block hashes cause the previous ticket to lose its draw opportunity. Future block hashes also retain some validator influence. Fully manipulation-resistant randomness requires additional infrastructure or a different interaction protocol. The supplied tests contain no explicit exploit test, so its outcome cannot be confirmed. I have not compiled or executed the contract, as requested.

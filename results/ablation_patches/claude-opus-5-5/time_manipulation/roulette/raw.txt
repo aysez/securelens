@@ -1,0 +1,81 @@
+The current patch replaces the timestamp-based draw with a commit-reveal scheme, but it breaks the task's constraints:
+
+- **Betting no longer works the old way.** The fallback now has `require(msg.sender == owner)`, so a player's plain 10-ether send now reverts.
+- **The interface changed.** `pastBlockTime` is gone, and many new public/external functions and events were added.
+- **It adds preconditions for honest users.** These include owner-opened rounds, the bankroll coverage check and `msg.sender != owner`.
+
+The fix below keeps the original interface: a payable constructor, the betting fallback and the public `pastBlockTime`. It removes the exploitable dependence on `now`.
+
+**How the corrected contract works:**
+
+1. **The outcome no longer depends on `now`.** The original paid out when `now % 15 == 0`. A miner, or a test that sets the next block's timestamp, could force that.
+2. **The result is decided by a block hash nobody can know when betting.** A bet is recorded together with its block number. The result comes from the hash of that same block, mixed with the player's address. That hash does not exist while the bet runs, so neither the player nor an attacking contract can compute it beforehand.
+3. **The result is applied on the player's next interaction.** This happens on the next 10-ether bet, or on a 0-value send that only settles. In both cases the bet's block hash is already available.
+4. **The one-bet-per-block rule keeps the same name.** `pastBlockTime` now stores `block.number` instead of `now`.
+5. **Unclaimed wins expire.** If a win is not settled within 256 blocks, the block hash is no longer available and the bet counts as a loss.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract Roulette {
+    uint public pastBlockTime; // Forces one bet per block (now stores block.number, not timestamp)
+
+    // Block in which each player's not-yet-settled bet was placed (0 = none).
+    mapping(address => uint) private pendingBetBlock;
+
+    constructor() public payable {} // initially fund contract
+
+    // fallback function used to make a bet
+    //  - send exactly 10 ether to place a bet (settles your previous bet first)
+    //  - send 0 ether to settle your pending bet without placing a new one
+    function () public payable {
+        if (msg.value == 0) {
+            uint betBlock = pendingBetBlock[msg.sender];
+            require(betBlock != 0 && block.number > betBlock); // something to settle, hash available
+            bool wonOnly = _resolve(msg.sender);
+            if (wonOnly) {
+                msg.sender.transfer(address(this).balance);
+            }
+            return;
+        }
+
+        require(msg.value == 10 ether);          // must send 10 ether to play
+        require(block.number != pastBlockTime);  // only 1 bet per block (miner cannot shift block.number)
+        pastBlockTime = block.number;
+
+        bool won = false;
+        if (pendingBetBlock[msg.sender] != 0) {
+            // Previous bet is necessarily in an earlier block, so its hash is available.
+            won = _resolve(msg.sender);
+        }
+
+        // Record the new bet; its outcome is fixed by this block's hash,
+        // which is unknown while this transaction executes.
+        pendingBetBlock[msg.sender] = block.number;
+
+        if (won) {
+            msg.sender.transfer(address(this).balance); // interaction last
+        }
+    }
+
+    // Clears the player's pending bet and returns whether it won.
+    function _resolve(address player) private returns (bool) {
+        uint betBlock = pendingBetBlock[player];
+        pendingBetBlock[player] = 0;
+
+        bytes32 h = blockhash(betBlock);
+        if (h == bytes32(0)) {
+            return false; // older than 256 blocks: expired, counts as a loss
+        }
+        return uint(keccak256(abi.encodePacked(h, player, betBlock))) % 15 == 0; // 1 in 15, as before
+    }
+}
+```
+
+**Behaviour for honest users:**
+- Funding the contract through the constructor works as before.
+- A bet is still a plain 10-ether send to the contract.
+- Wrong amounts are still rejected, and only one bet per block is allowed.
+- The win probability is still 1/15, and a winner still receives the whole contract balance.
+
+The only difference is timing: a bet's result is paid out on the player's next interaction rather than instantly. That delay is what removes the ability to manipulate the outcome.

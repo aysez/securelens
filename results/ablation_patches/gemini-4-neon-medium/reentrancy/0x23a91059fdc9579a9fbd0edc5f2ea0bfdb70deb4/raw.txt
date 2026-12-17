@@ -1,0 +1,97 @@
+### Issues in the Current Patched Version
+
+1. **`Log.onlyOwner` breaks all normal `Deposit` and `CashOut` calls**: `Log`'s constructor sets `owner = msg.sender` (the deployer). When `PrivateBank` calls `TransferLog.AddMessage(...)`, `msg.sender` is the `PrivateBank` contract, not the deployer, causing `onlyOwner` to revert every deposit and withdrawal. It also alters `Log`'s public interface (`owner`, `setOwner`).
+2. **Unnecessary new preconditions**:
+   - `CashOut` replaced `if (_am <= balances[msg.sender])` with `require(_am <= balances[msg.sender])`, changing out-of-balance calls from a no-op to a revert.
+   - `CashOut` changed `if (msg.sender.call.value(_am)())` to `require(...)`, changing failed transfers from a no-op to a revert.
+   - `PrivateBank` added `require(_log != address(0))` and `Deposit` added an extra overflow `require`.
+
+### Corrected Contract
+
+The fix below applies the Checks-Effects-Interactions pattern in `CashOut` (updating `balances[msg.sender]` before the external call and restoring it if the call returns `false`), adds a `noReentrant` guard on `CashOut` and `Deposit`, and restores `Log` and all original honest-user behaviors and public interfaces:
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked;
+
+    modifier noReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateBank(address _log)
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    noReentrant
+    {
+        if(msg.value >= MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    noReentrant
+    {
+        if(_am<=balances[msg.sender])
+        {
+            balances[msg.sender]-=_am;
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+
+    function() public payable{}
+
+}
+
+contract Log
+{
+
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

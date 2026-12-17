@@ -1,0 +1,144 @@
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract WALLET
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance + msg.value >= acc.balance); // overflow check
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+
+        // Interaction: revert everything if the transfer fails
+        require(msg.sender.call.value(_am)());
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public writer;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyWriter() {
+        require(msg.sender == writer);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Owner sets this to the deployed WALLET address
+    function setWriter(address _writer) public onlyOwner {
+        require(_writer != address(0));
+        writer = _writer;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyWriter
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What Changed
+
+**1. Reentrancy in `Collect`**
+- **Problem:** `msg.sender.call.value(_am)()` ran before `acc.balance -= _am`. An attacker contract's fallback could call `Collect` again while its balance was still unchanged, and drain the wallet.
+- **Fix:**
+  - The function now follows Checks-Effects-Interactions: the balance is deducted *before* the external call.
+  - A `nonReentrant` mutex is applied to both `Collect` and `Put`. This also blocks the cross-function reentrancy through the shared `Acc` mapping that the error report flagged.
+  - The call result is wrapped in `require(...)`. If the transfer fails, the whole transaction reverts, including the balance deduction, so no funds are lost.
+  - The unnecessary `payable` was removed from `Collect`.
+
+**2. User-controlled array growth in `Log`**
+- **Problem:** Anyone could call `AddMessage`, push arbitrary entries into `History`, and pollute or bloat the log.
+- **Fix:** `AddMessage` is now restricted to an authorized `writer`, which is the WALLET contract. The owner sets it with `setWriter`.
+
+**3. Minor hardening**
+- The deprecated `var` was replaced with an explicit `Holder storage`.
+- The old-style named constructor was replaced with `constructor`.
+- An overflow check was added on the balance increment.
+
+**Deployment order:**
+1. Deploy `Log`.
+2. Deploy `WALLET(logAddress)`.
+3. Call `Log.setWriter(walletAddress)`.

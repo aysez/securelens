@@ -1,0 +1,1 @@
+I can help with functional tests and defensive regression tests that verify failed transfers preserve holder balances. I can’t provide an attacker contract or an exploit test designed to succeed against the unpatched contract.

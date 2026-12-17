@@ -1,0 +1,132 @@
+Two problems need fixing: the reentrancy in `CashOut`, and the unbounded growth of the `History` array in `Log`.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    // Simple reentrancy guard (covers cross-function reentrancy too)
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function ETH_VAULT(address _log)
+    public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    nonReentrant
+    {
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    uint public constant MAX_HISTORY = 100;
+
+    Message[] public History;
+    uint public nextIndex;      // ring-buffer write position
+    uint public totalMessages;  // total messages ever logged
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public {
+        owner = msg.sender;
+    }
+
+    // Lets the deployer authorize the vault as the only writer
+    function setOwner(address _newOwner) public onlyOwner {
+        require(_newOwner != address(0));
+        owner = _newOwner;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+
+        // Bounded storage: never grows past MAX_HISTORY entries
+        if (History.length < MAX_HISTORY) {
+            History.push(LastMsg);
+        } else {
+            History[nextIndex] = LastMsg;
+        }
+        nextIndex = (nextIndex + 1) % MAX_HISTORY;
+        totalMessages++;
+    }
+}
+```
+
+## What changed
+
+**1. Reentrancy in `CashOut`**
+- **Checks-Effects-Interactions:** the balance is now deducted *before* any ether is sent. A reentrant call sees the already-reduced balance and can't drain the vault.
+- **`transfer()` instead of `call.value()()`:** it forwards only 2300 gas, so the receiver can't make a meaningful reentrant call, and it reverts automatically on failure. That removes the old "if the call failed, keep the balance" logic.
+- **`nonReentrant` modifier** on both `CashOut` and `Deposit`, which closes the cross-function reentrancy path the analyzer flagged through `balances`.
+- **`require`** replaces the silent `if`, so invalid withdrawals revert instead of quietly succeeding.
+- **`payable` removed from `CashOut`:** it never needed to receive ether, and leaving it on could trap funds sent by mistake.
+
+**2. User-controlled array growth in `Log`**
+- **Bounded history:** `History` is now a ring buffer capped at `MAX_HISTORY`. Once full, it overwrites the oldest entry instead of growing forever.
+- **`onlyOwner` on `AddMessage`:** previously anyone could call it to bloat storage or write fake log entries. After deploying, call `setOwner(<vault address>)` so only the vault can write.
+- `totalMessages` keeps a running count of all events, so nothing is lost in aggregate.
+
+**Note on the original pattern:** this contract matches a well-known honeypot design. The `Log` address passed to the constructor could point to a different contract that reverts on `"CashOut"`, which traps depositors' funds. With the fix, deploy the `Log` yourself, verify its code, and point it at the vault with `setOwner`.

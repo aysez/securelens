@@ -1,0 +1,112 @@
+The functional check failed because of the `Log` contract, not the reentrancy fix. The patch made `Log.AddMessage` require `msg.sender == bank`, but the test never calls `setBank`. So every `Put`, which logs, reverted for honest users. That check was a new precondition unrelated to the attack, so it is removed.
+
+The reentrancy fix stays on `Collect`:
+- **Checks-effects-interactions:** the balance is reduced before the external call.
+- **Reentrancy lock:** a `nonReentrant` guard stops a recursive `Collect` from the attacker's fallback.
+
+I also made two small changes:
+- **`Put` no longer has the lock.** The attack doesn't need it there, and removing it avoids adding a precondition to an honest path.
+- **`Collect` is `payable` again**, matching the original interface.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract U_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 2 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            // Effects before interaction
+            acc.balance -= _am;
+
+            // Interaction
+            if (msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // Restore balance if the transfer failed
+                acc.balance += _am;
+            }
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+How each test should now behave:
+- **Functional check:** `Put` deposits 3 ETH and logs successfully. After the time advance, `Collect(3 ether)` reduces the balance, sends 3 ETH to the user's account, and logs. The bank ends with 0.
+- **Exploit:** the attacker's fallback calls `Collect` again while the lock is held. That inner call reverts, so the outer `call.value` returns false. The balance deduction is then undone, and the attacker gets no ether. Either way, the attacker never holds more than its stake.

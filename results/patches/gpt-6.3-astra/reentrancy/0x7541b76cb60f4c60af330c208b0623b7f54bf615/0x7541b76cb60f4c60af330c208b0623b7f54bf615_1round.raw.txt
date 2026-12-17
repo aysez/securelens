@@ -1,0 +1,121 @@
+The fixed contract uses the **Checks-Effects-Interactions** pattern, a reentrancy guard, and event-based logging to address both reported vulnerabilities. It remains compatible with Solidity `^0.4.25`.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract U_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping(address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 2 ether;
+
+    bool private locked = false;
+
+    modifier nonReentrant()
+    {
+        require(!locked, "Reentrant call");
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public
+    {
+        require(log != address(0), "Invalid log address");
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+        public
+        payable
+        nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        // Prevent arithmetic overflow.
+        require(
+            acc.balance + msg.value >= acc.balance,
+            "Balance overflow"
+        );
+
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        // Checks
+        require(_am > 0, "Invalid withdrawal amount");
+        require(acc.balance >= MinSum, "Minimum balance required");
+        require(acc.balance >= _am, "Insufficient balance");
+        require(now > acc.unlockTime, "Funds are locked");
+
+        // Effects
+        acc.balance -= _am;
+
+        // Interactions
+        require(
+            msg.sender.call.value(_am)(),
+            "Ether transfer failed"
+        );
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+        public
+        payable
+    {
+        Put(0);
+    }
+}
+
+contract Log
+{
+    event Message(
+        address indexed Sender,
+        string Data,
+        uint Val,
+        uint Time
+    );
+
+    function AddMessage(
+        address _adr,
+        uint _val,
+        string _data
+    )
+        public
+    {
+        emit Message(_adr, _data, _val, now);
+    }
+}
+```
+
+### Vulnerabilities fixed
+
+| Vulnerability | Fix |
+|---|---|
+| Reentrancy in `Collect()` | Deducts the balance before transferring Ether. |
+| Cross-function reentrancy | Applies the same `nonReentrant` guard to `Put()` and `Collect()`. |
+| User-controlled array growth | Replaces `History.push(LastMsg)` with event-based logging. |
+| Failed Ether transfer | Uses `require()` to revert the transaction and restore the balance automatically. |
+| Arithmetic overflow | Adds an explicit balance overflow check. |
+| Deprecated Solidity syntax | Replaces `var` with explicit storage references and uses `constructor()`. |
+
+**Compatibility note:** Transaction history is now accessible through blockchain event logs instead of the `History` array. `Collect()` is also non-payable to prevent accidental Ether deposits during withdrawals.
+
+The code has not been compiled or tested, as requested.

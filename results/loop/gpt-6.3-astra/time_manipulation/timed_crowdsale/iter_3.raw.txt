@@ -1,0 +1,9 @@
+No contract can satisfy both requirements with the supplied tests.
+
+The alleged exploit test only verifies that different callers receive consistent results. That is legitimate behavior, and a secure implementation should pass it.
+
+Furthermore, removing timestamp dependence while preserving the exact timestamp-based deadline requires an independent trusted time source, which the existing interface does not provide.
+
+Making the exploit test fail would require deliberately introducing inconsistent caller-dependent behavior, breaking the intended functionality.
+
+**The regression test must be corrected.** The supplied test does not demonstrate timestamp manipulation, so its passing result cannot establish that the vulnerability remains exploitable.

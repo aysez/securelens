@@ -1,0 +1,111 @@
+# Fixed `ETH_VAULT` Contract
+
+The contract had two vulnerabilities, matching the two reported errors:
+
+1. **Reentrancy in `CashOut`.** It sent ETH with `msg.sender.call.value(_am)()` before reducing `balances[msg.sender]`. An attacker contract could re-enter `CashOut` from its fallback function and withdraw the same balance many times. This is the classic DAO-style drain.
+2. **Unrestricted `Log.AddMessage`.** Anyone could call it and push entries into `History`, so the array length was attacker-controlled. Also, the vault accepted any `_log` address in its constructor. A malicious "Log" contract could be injected there, for example one that reverts on `"CashOut"`, which is a known honeypot pattern.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function ETH_VAULT()
+    public
+    {
+        // Deploy our own trusted Log; this vault becomes its only authorized writer
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value > MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interactions: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable{}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log()
+    public
+    {
+        owner = msg.sender; // the ETH_VAULT that deployed it
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Changes
+
+| Issue | Fix |
+|---|---|
+| Reentrancy: balance written after the external call | Follows Checks-Effects-Interactions: the balance is decremented **before** sending ETH. |
+| Unsafe low-level `call.value()` forwarding all gas, with its return value used for control flow | Replaced with `transfer()`, which forwards only 2300 gas and reverts automatically on failure. |
+| `History.push` reachable by anyone | `AddMessage` is now `onlyOwner`, and only the vault can write log entries. |
+| Arbitrary or malicious `Log` address passed to the constructor | The vault deploys its own `Log` with `new Log()`, so the logger is trusted. |
+| `CashOut` was needlessly `payable` | Removed `payable`, so ETH can't be accidentally sent with a withdrawal. |
+| Deposits at or below `MinDeposit` were silently kept without being credited | Uses `require`, so such deposits revert and are returned to the sender. |
+
+**Optional alternative:** if you prefer to keep `call.value()` for compatibility with smart-contract wallets that need more than 2300 gas, use this pattern instead. It also needs a `nonReentrant` mutex modifier added as defense in depth.
+
+```solidity
+balances[msg.sender] -= _am;
+require(msg.sender.call.value(_am)());
+```

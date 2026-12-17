@@ -1,0 +1,23 @@
+The vulnerability is an **unchecked low-level call**: `caddress.call(...)` returns a `bool` indicating whether the call succeeded, and ignoring it allows failed transfers to silently continue without reverting.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract demo {
+    function transfer(address from, address caddress, address[] _tos, uint[] v) public returns (bool) {
+        require(_tos.length > 0);
+        require(_tos.length == v.length);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        for (uint i = 0; i < _tos.length; i++) {
+            require(caddress.call(id, from, _tos[i], v[i]));
+        }
+        return true;
+    }
+}
+```
+
+### What Changed
+- Wrapped `caddress.call(id, from, _tos[i], v[i])` in `require(...)` so the transaction reverts if any low-level call fails.
+- Added `require(_tos.length == v.length)` to ensure the recipient and value arrays have matching lengths.

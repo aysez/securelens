@@ -1,0 +1,35 @@
+### Vulnerability
+The contract is vulnerable to a **Denial of Service (DoS) via unexpected revert (SWC-113)**. In `bid()`, the contract pushes the refund directly to `currentFrontrunner` and requires it to succeed. If `currentFrontrunner` is a malicious contract whose fallback function always reverts (or runs out of gas), `currentFrontrunner.send(currentBid)` will always return `false`, permanently preventing anyone else from placing a higher bid.
+
+### Fix
+Use the **Pull over Push (withdrawal)** pattern: record owed refunds in a mapping during `bid()`, and let bidders withdraw their funds in a separate `withdraw()` function following the Checks-Effects-Interactions pattern.
+
+### Fixed Contract
+```solidity
+pragma solidity ^0.4.15;
+
+contract DosAuction {
+    address currentFrontrunner;
+    uint currentBid;
+    mapping(address => uint) refunds;
+
+    function bid() public payable {
+        require(msg.value > currentBid);
+
+        if (currentFrontrunner != 0) {
+            refunds[currentFrontrunner] += currentBid;
+        }
+
+        currentFrontrunner = msg.sender;
+        currentBid = msg.value;
+    }
+
+    function withdraw() public {
+        uint refund = refunds[msg.sender];
+        require(refund > 0);
+
+        refunds[msg.sender] = 0;
+        msg.sender.transfer(refund);
+    }
+}
+```

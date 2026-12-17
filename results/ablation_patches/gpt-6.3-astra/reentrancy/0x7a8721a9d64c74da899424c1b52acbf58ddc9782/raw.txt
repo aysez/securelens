@@ -1,0 +1,106 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit
+{
+    mapping(address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+    address public owner;
+
+    Log TransferLog;
+
+    bool private locked = false;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateDeposit() public
+    {
+        owner = msg.sender;
+        TransferLog = new Log();
+    }
+
+    function setLog(address _lib) public onlyOwner
+    {
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit() public payable
+    {
+        if (msg.value >= MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am) public nonReentrant
+    {
+        if (_am <= balances[msg.sender])
+        {
+            // Update the balance before transferring Ether.
+            balances[msg.sender] -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender, _am, "CashOut");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                balances[msg.sender] += _am;
+            }
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data) public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Key corrections**
+
+- **Reentrancy protection:** `CashOut` updates the balance before transferring Ether and prevents nested withdrawals.
+- **Failed transfers:** Restores the deducted balance without introducing a new revert.
+- **Deposit compatibility:** Preserves the original minimum-deposit behavior without adding new preconditions.
+- **Withdrawal compatibility:** Preserves the original handling of zero-value and excessive withdrawals.
+- **Fallback compatibility:** Restores the original empty payable fallback.
+- **Interface compatibility:** Restores the original `Log` contract, including its public `History` getter, and removes the newly introduced event and `TransferLog` getter.
+- **Owner authorization:** Retains the patched `msg.sender` authorization to avoid `tx.origin`-based authorization risks. This changes authorization for calls forwarded through intermediary contracts.
+
+The original contract is used as the public-interface and behavioral compatibility baseline. No commands were run, and the contract has not been compiled or tested.

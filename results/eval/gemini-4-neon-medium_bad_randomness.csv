@@ -1,0 +1,25 @@
+contract,patch,status,seconds,detail
+blackjack,blackjack_1round.sol,compile_fail,1.7,"t for function call: 2 arguments given but expected 3.
+        playerCards[0] = Deck.deal(address(this), 0);
+                         ^-------------------------^
+
+contracts/bad_randomness/blackjack_attack.sol:39:26: TypeError: Wrong argument count for function call: 2 arguments given but expected 3.
+        playerCards[1] = Deck.deal(address(this), 2);
+                         ^-------------------------^
+
+Error HH600: Compilation failed
+HardhatError: HH600: Compilation failed
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:499:15)
+    at processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at OverriddenTaskDefinition._action (/deps/node_modules/@typechain/hardhat/src/index.ts:28:30)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1424:63)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1504:7)
+"
+etheraffle,etheraffle_1round.sol,functional_fail,1.6,"[{""title"": ""exploit bad randomness vulnerability"", ""file"": ""bad_randomness/etheraffle_test.js"", ""contractFile"": ""bad_randomness/etheraffle.sol"", ""state"": ""failed"", ""error"": ""Transaction reverted without a reason string"", ""stack"": ""Error: Transaction reverted without a reason string\n    at <UnrecognizedContract>.<unknown> (0x5fbdb2315678afecb367f032d93f642f64180aa3)\n    at EdrProviderWrapper.request (/deps/node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:446:41)\n    at HardhatEthersSigner.sendTransaction (/deps/node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:125:18)\n    at Context.<anonymous> (test/bad_randomness/etheraffle_test.js:53:5)""}]"
+guess_the_random_number,guess_the_random_number_1round.sol,functional_fail,1.5,"[{""title"": ""exploit bad randomness vulnerability"", ""file"": ""bad_randomness/guess_the_random_number_test.js"", ""contractFile"": ""bad_randomness/guess_the_random_number.sol"", ""state"": ""failed"", ""error"": ""invalid BytesLike value (argument=\""value\"", value={ \""from\"": \""<SignerWithAddress 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266>\"", \""value\"": 1000000000000000000 }, code=INVALID_ARGUMENT, version=6.13.0)"", ""stack"": ""TypeError: invalid BytesLike value (argument=\""value\"", value={ \""from\"": \""<SignerWithAddress 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266>\"", \""value\"": 1000000000000000000 }, code=INVALID_ARGUMENT, version=6.13.0)\n    at makeError (/deps/node_modules/ethers/src.ts/utils/errors.ts:687:21)\n    at assert (/deps/node_modules/ethers/src.ts/utils/errors.ts:715:25)\n    at assertArgument (/deps/node_modules/ethers/src.ts/utils/errors.ts:727:5)\n    at _getBytes (/deps/node_modules/ethers/src.ts/utils/data.ts:44:19)\n    at getBytesCopy (/deps/node_modules/ethers/src.ts/utils/data.ts:66:12)\n    at FixedBytesCoder.encode (/deps/node_modules/ethers/src.ts/abi/coders/fixed-bytes.ts:29:32)\n    at /deps/node_modules/ethers/src.ts/abi/coders/array.ts:64:19\n    at Array.forEach (<anonymous>)\n    at pack (/deps/node_modules/ethers/src.ts/abi/coders/array.ts:47:12)\n    at TupleCoder.encode (/deps/node_modules/ethers/src.ts/abi/coders/tuple.ts:62:20)""}]"
+old_blockhash,old_blockhash_1round.sol,mitigated,1.5,"[{""title"": ""exploit bad randomness vulnerability"", ""file"": ""bad_randomness/old_blockhash_test.js"", ""contractFile"": ""bad_randomness/old_blockhash.sol"", ""state"": ""failed"", ""error"": ""expected 2000000000000000000 to equal 0."", ""stack"": ""AssertionError: expected 2000000000000000000 to equal 0.\n    at Context.<anonymous> (test/bad_randomness/old_blockhash_test.js:76:35)""}]"

@@ -1,0 +1,13 @@
+{
+  "contract": "0x3a0e9acd953ffc0dd18d63603488846a6b8b2b01",
+  "model": "gpt-6.3-astra",
+  "tests_from": null,
+  "llm_calls": 3,
+  "test_tries": 3,
+  "iterations": 0,
+  "refusals": 0,
+  "tests_valid": false,
+  "history": [],
+  "llm_pass_final": false,
+  "seconds": 33.0
+}

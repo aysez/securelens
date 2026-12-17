@@ -1,0 +1,122 @@
+The contract has two problems.
+
+**1. Reentrancy in `CashOut`**
+The contract sends ether with `msg.sender.call.value(_am)()` before it reduces the caller's balance. A malicious contract can re-enter `CashOut` from its fallback function and withdraw again and again against the same balance. This is the classic DAO-style drain.
+
+**2. Unbounded, user-controlled `History.push` in `Log`**
+Anyone can call `AddMessage` with any data, so anyone can grow the `History` array without limit. There is a related risk: the bank accepts an arbitrary `_lib` address as its logger. The "PrivateBank" pattern is a known honeypot, because the deployer can pass in a different contract that reverts on `"CashOut"` and traps users' funds.
+
+### Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log public TransferLog;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateBank() public
+    {
+        // Deploy our own trusted logger instead of trusting an arbitrary address
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        require(msg.value >= MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    nonReentrant
+    {
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects first (Checks-Effects-Interactions)
+        balances[msg.sender] -= _am;
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction last; revert everything if the transfer fails
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    uint public constant MAX_HISTORY = 10000;
+
+    address public owner;
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender; // the PrivateBank that deployed it
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time   = now;
+        LastMsg.Val    = _val;
+        LastMsg.Data   = _data;
+
+        if (History.length < MAX_HISTORY) {
+            History.push(LastMsg);
+        }
+    }
+
+    function HistoryLength() public view returns (uint)
+    {
+        return History.length;
+    }
+}
+```
+
+### What changed
+
+- **Checks-Effects-Interactions:** `CashOut` now reduces `balances[msg.sender]` before any external call.
+- **`transfer` instead of `call.value`:** `transfer` forwards only 2300 gas and reverts automatically if the send fails, so the balance change is rolled back too.
+- **`nonReentrant` guard:** This adds a second layer of protection against single-function and cross-function reentrancy (`CashOut` and `Deposit` both use `balances`).
+- **`require` instead of silent `if`:** Failed deposits or withdrawals now revert, so ether is not silently kept.
+- **Trusted logger:** `PrivateBank` deploys its own `Log`, which removes the honeypot vector where an arbitrary `_lib` address is injected.
+- **Access-controlled, bounded `Log`:** Only the owning bank can call `AddMessage`, and `History` is capped at `MAX_HISTORY`, so outside users can no longer control the array's length.

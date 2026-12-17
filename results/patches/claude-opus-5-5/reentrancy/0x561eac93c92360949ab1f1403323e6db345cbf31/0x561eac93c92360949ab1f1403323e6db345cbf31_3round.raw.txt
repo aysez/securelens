@@ -1,0 +1,135 @@
+The contract has two problems:
+
+1. **Reentrancy in `Collect`.** The contract sends ETH before it lowers `balances[msg.sender]`. An attacker's fallback function can call `Collect` again while the old balance is still recorded, and drain the contract. The fix follows checks-effects-interactions: check, lower the balance, then send. If the transfer fails, the whole call reverts and the balance is restored.
+2. **Anyone can grow `History`.** `LogFile.AddMessage` is public, so anyone can push to `History` and make it grow without limit. Now only an authorized caller (the bank) can write to the log.
+
+I also fixed a few related issues. Before, anyone could call `SetMinSum`, `SetLogFile` and `Initialized`, so an attacker could initialize first or point the bank at a fake log. These are now owner-only. I also removed `payable` from `Collect`, because ETH sent to it was never credited and would be stuck.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract BANK_SAFE
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function BANK_SAFE() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        // Checks
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects (update state BEFORE the external call)
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        require(msg.sender.call.value(_am)());
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public authorized;
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    // Owner sets the bank contract that may write to the log
+    function SetAuthorized(address _bank) public {
+        require(msg.sender == owner);
+        authorized = _bank;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        // Only the authorized bank contract may append to History
+        require(msg.sender == authorized);
+
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**To deploy:**
+1. Deploy `LogFile`.
+2. Deploy `BANK_SAFE`.
+3. Call `LogFile.SetAuthorized(<BANK_SAFE address>)`.
+4. Call `BANK_SAFE.SetLogFile(<LogFile address>)` and `SetMinSum(...)`.
+5. Call `Initialized()`.

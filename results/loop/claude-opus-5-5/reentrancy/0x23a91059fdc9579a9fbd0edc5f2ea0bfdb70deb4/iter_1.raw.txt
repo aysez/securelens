@@ -1,0 +1,113 @@
+The functional check failed because the patch changed the constructor signature. The test deploys `Log` itself and calls `PrivateBank.deploy(logAddress)`. The patched constructor takes no arguments, so ethers v6 read the address as an "overrides" object and threw `invalid overrides parameter`. The exploit "failure" in that run had the same cause, so it did not show that the patch actually stopped the attack.
+
+There was also a second problem waiting behind it. The `onlyOwner` check added to `Log.AddMessage` would revert every `Deposit` and `CashOut`, because the test's deployer account owns the `Log`, not the bank.
+
+This version keeps the original interface:
+- The constructor takes `address _log` again.
+- `Log` is unchanged.
+- The `if`-based behaviour stays, with no new preconditions on `Deposit` or `CashOut`.
+
+It removes the reentrancy in two ways:
+- **Checks-Effects-Interactions:** the balance is debited before the external call.
+- **Reentrancy lock:** a `nonReentrant` guard on `CashOut`.
+
+```solidity
+/*
+ * @source: etherscan.io 
+ * @author: -
+ * @vulnerable_at_lines: 38
+ */
+
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+    
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+
+    bool private locked;
+
+    // Only blocks re-entrant calls; never affects a normal, non-nested call.
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+    
+    function PrivateBank(address _log)
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value >= MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    nonReentrant
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects: update state BEFORE any external interaction
+            balances[msg.sender]-=_am;
+
+            // Interaction: send funds; revert everything (incl. the debit) on failure
+            require(msg.sender.call.value(_am)());
+
+            TransferLog.AddMessage(msg.sender,_am,"CashOut");
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Why the tests should now behave as intended:**
+
+- **Functional check:**
+  - Deployment with the `Log` address works again.
+  - Depositing 2 ETH credits the balance and logs it.
+  - `CashOut(2 ether)` debits the balance and sends 2 ETH to the EOA. The bank ends at 0 and the user's balance matches `before + deposit - gas`.
+- **Exploit:**
+  - When the attacker's fallback re-enters `CashOut`, the `nonReentrant` lock reverts the nested call. The bank's `call` then returns false and the outer `require` reverts the whole `attack()` transaction.
+  - Even without the lock, the attacker's balance would already be 0, so the nested call would pay out nothing.
+  - Either way, the attacker never gets more than its 1 ETH and the honest user's 5 ETH stays in the bank, so the exploit assertions fail as intended.

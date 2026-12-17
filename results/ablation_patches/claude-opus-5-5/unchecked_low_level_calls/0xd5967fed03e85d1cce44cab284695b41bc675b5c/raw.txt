@@ -1,0 +1,46 @@
+The current patch has two issues:
+
+1. **The `require(caddress != address(0))` check should go.** A low-level `call` to `address(0)`, or to any address without code, already returns `true`, so this check does nothing against the unchecked-call vulnerability. It is also a new precondition that the original contract did not have, which the task rules out.
+2. **The return value check is incomplete.** Checking only the `call` success flag misses ERC-20 tokens that signal failure by returning `false` instead of reverting. The fix below also checks the returned data:
+   - If the token returns a 32-byte value, it must be non-zero (`true`).
+   - If the token returns no data (e.g. USDT-style tokens), it is accepted, so those tokens still work.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract demo {
+
+    function transfer(address from, address caddress, address[] _tos, uint v) public returns (bool) {
+        require(_tos.length > 0);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        for (uint i = 0; i < _tos.length; i++) {
+            // Check the low-level call result; revert the whole batch on failure
+            require(caddress.call(id, from, _tos[i], v));
+            require(_callReturnedTrueOrNothing());
+        }
+        return true;
+    }
+
+    // Accepts tokens that return nothing, or that return a bool `true`.
+    // Rejects tokens that return `false` (or malformed data).
+    function _callReturnedTrueOrNothing() private pure returns (bool ok) {
+        assembly {
+            switch returndatasize()
+            case 0 {
+                ok := 1
+            }
+            case 32 {
+                returndatacopy(0, 0, 32)
+                ok := iszero(iszero(mload(0)))
+            }
+            default {
+                ok := 0
+            }
+        }
+    }
+}
+```
+
+**Summary of the fix:**
+- **Vulnerability removed:** Every `transferFrom` call's outcome is now checked. If any transfer fails, whether by reverting or by returning `false`, the whole batch reverts. Previously, failures were silently ignored and the function still returned `true`.
+- **Behaviour preserved:** The public interface (`demo.transfer(address,address,address[],uint)` returning `bool`) is unchanged. No extra preconditions were added for honest callers. Successful batches behave exactly as before, including with tokens that return no data.

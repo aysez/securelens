@@ -1,0 +1,73 @@
+## Review of the current patch
+
+The labelled vulnerability is the **unchecked low-level call** in `Proxy.proxy()` (line 14). The current patch fixes it with `require(target.call...)`, but it also makes several changes that break the "honest users can still use the contract as before" requirement:
+
+| Change in current patch | Problem |
+|---|---|
+| `proxy()` gets `onlyOwner` | Adds a new precondition. Honest non-owner callers who could relay calls before are now blocked. |
+| `deposit()` uses `require(msg.value > 0.5 ether)` | Small deposits (and `Vault()` calls with ≤ 0.5 ETH) now revert instead of being accepted. |
+| `withdraw()` uses `require(...)` | A call that was a harmless no-op now reverts. |
+| `onlyOwner` uses `require` | Non-owner calls now revert instead of being silently skipped. |
+| `transferOwner()` adds `require(_owner != 0)` | Adds a new precondition. |
+| Shadowed `Owner` removed, and `Vault()` gated on `Owner == 0` | `Owner` is always set at construction, so `Vault()` never updates the publicly visible `Owner()` any more. This changes observable behaviour. |
+
+## Corrected approach
+
+The corrected contract keeps the original semantics and makes two changes:
+
+1. **The fix for the vulnerability:** the result of the low-level call is checked. If the call fails, the transaction reverts, so the forwarded `msg.value` is not silently kept by the contract.
+2. **A safe bookkeeping fix:** `withdraw()` decrements `Deposits` before transferring, following checks-effects-interactions. This adds no new precondition. It only stops the recorded balance from being withdrawn more than once.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy  {
+    modifier onlyOwner { if (msg.sender == Owner) _; } address Owner = msg.sender;
+    function transferOwner(address _owner) public onlyOwner { Owner = _owner; }
+    function proxy(address target, bytes data) public payable {
+        // FIX: check the return value of the low-level call so that a failed
+        // call reverts the whole transaction (and refunds msg.value) instead
+        // of failing silently.
+        require(target.call.value(msg.value)(data));
+    }
+}
+
+contract DepositProxy is Proxy {
+    address public Owner;
+    mapping (address => uint256) public Deposits;
+
+    function () public payable { }
+
+    function Vault() public payable {
+        if (msg.sender == tx.origin) {
+            Owner = msg.sender;
+            deposit();
+        }
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.5 ether) {
+            Deposits[msg.sender] += msg.value;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount > 0 && Deposits[msg.sender] >= amount) {
+            Deposits[msg.sender] -= amount;   // effects before interaction
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+## Expected regression-test results
+
+- **Attack/failure case:** `proxy()` aimed at a target that reverts, or at a non-payable target with value, now reverts. The caller's ETH is refunded instead of being left in the contract.
+- **Honest behaviour preserved:**
+  - `proxy()` to a working target still succeeds for anyone.
+  - `deposit()`, `Vault()` and the fallback accept ETH exactly as before.
+  - `Owner()` reflects the `Vault()` caller as before.
+  - `withdraw()` and `transferOwner()` behave as before for the owner and are silent no-ops for others.
+  - `withdraw()` now correctly reduces `Deposits`.

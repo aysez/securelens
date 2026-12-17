@@ -1,0 +1,127 @@
+The patch blocked the exploit but broke the public interface in two ways, which is why both tests fail at deployment:
+
+1. **The constructor parameter was removed.** The original is `X_WALLET(address log)`, and the test calls `WalletF.deploy(logAddress)`. With no constructor argument, ethers v6 treats the address as an "overrides" object, which causes the `invalid overrides parameter` error.
+2. **`Log.AddMessage` was restricted with `onlyOwner`.** The test deploys `Log` separately, so the owner is the test EOA, not the wallet. Every `Put` or `Collect` call from the wallet to the log would then revert.
+
+The patch also added a precondition honest users never had (`require(_am > 0)`). It also changed `Collect` from "silently do nothing" to "revert" when the original conditions aren't met.
+
+The fixed version below restores the original interface and behaviour. It removes the reentrancy using checks-effects-interactions plus a reentrancy guard.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract X_WALLET
+{
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        _put(_unlockTime);
+    }
+
+    function _put(uint _unlockTime)
+    internal
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            // Effects: update state BEFORE the external call
+            acc.balance -= _am;
+
+            // Interaction
+            if (msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // transfer failed: restore balance (same outcome as original)
+                acc.balance += _am;
+            }
+        }
+    }
+
+    function()
+    public
+    payable
+    nonReentrant
+    {
+        _put(0);
+    }
+
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function X_WALLET(address log) public {
+        LogFile = Log(log);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Why this works:**
+
+- **Reentrancy is removed.** The balance is decreased before the external call. The `nonReentrant` lock also makes any nested call to `Collect`, `Put` or the fallback during the transfer revert.
+  - In the exploit, the attacker's fallback re-enters `Collect`, and the lock makes that inner call revert.
+  - So the attacker's fallback reverts, the outer `call` returns false, and the attacker's balance is restored.
+  - The attacker never gets more than it staked, and the honest users' 4 ether stays in the wallet, so the exploit test fails.
+- **Honest behaviour is preserved.**
+  - The constructor again takes `address log`.
+  - `Log.AddMessage` is open again, as in the original.
+  - `Collect` keeps its original conditions and `payable` modifier, with no extra requires.
+  - In the functional check, the user deposits 2 ether, waits, collects 2 ether, and receives exactly the deposit minus gas.

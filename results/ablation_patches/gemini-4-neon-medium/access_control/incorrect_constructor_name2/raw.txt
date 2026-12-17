@@ -1,0 +1,39 @@
+### Review of the Patched Version
+
+The patched version correctly resolves the **SWC-118 (Incorrect Constructor Name)** vulnerability without breaking normal behavior:
+
+1. **Vulnerability removed**: Replacing `function missing() public` with `constructor() public` ensures `owner = msg.sender` executes only once at deployment. Attackers can no longer call `missing()` post-deployment to take ownership and drain the contract.
+2. **Honest behavior preserved**:
+   - The deployer is automatically set as `owner` upon deployment.
+   - The payable fallback `function () public payable {}` continues to accept Ether deposits without added preconditions.
+   - `withdraw()` keeps the same signature and `onlyowner` restriction, allowing the legitimate owner to withdraw the full contract balance (`address(this).balance` is valid in Solidity `^0.4.24` and avoids the deprecated `this.balance` warning).
+
+No further changes are required.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function () public payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```

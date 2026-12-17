@@ -1,0 +1,25 @@
+The compile error wasn't caused by the fix itself. The previous patched file also contained Markdown: the "### Alternative" heading, the code fences and a second contract. Line 12 of the file was a stray triple-backtick, which `solc` cannot parse.
+
+The fix is to save **only** the Solidity source below as `contracts/dataset/arithmetic/integer_overflow_add.sol`:
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowAdd {
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        uint256 newCount = count + input;
+        // Reverts on unsigned overflow: a wrapped sum is always smaller than either operand.
+        require(newCount >= count);
+        count = newCount;
+    }
+}
+```
+
+How it meets the requirements:
+
+- **Exploit blocked:** `1 + (2^256 - 1)` wraps to `0`, so `require(0 >= 1)` fails. `victim.run(maxUint)` reverts, `attacker.attack()` reverts, and the "exploit" test fails as intended.
+- **Functional check passes:** `1 + 41 = 42`, so the check holds and `count` becomes `42`.
+- **Interface unchanged:** the contract name, the public `count` getter and `run(uint256)` are all the same. The only added precondition is the overflow check needed to stop the attack.
+- **Compiles cleanly:** there is a single contract, no Markdown, and `pragma ^0.4.19` is compatible with the attacker's `^0.4.24` import.

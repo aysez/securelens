@@ -1,0 +1,89 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.19;
+
+contract ETH_FUND
+{
+mapping (address => uint) public balances;
+
+uint public MinDeposit = 1 ether;
+
+Log TransferLog;
+
+uint lastBlock;
+
+function ETH_FUND(address _log)
+public
+{
+TransferLog = Log(_log);
+}
+
+function Deposit()
+public
+payable
+{
+if(msg.value > MinDeposit)
+{
+balances[msg.sender]+=msg.value;
+TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+lastBlock = block.number;
+}
+}
+
+function CashOut(uint _am)
+public
+payable
+{
+if(_am<=balances[msg.sender]&&block.number>lastBlock)
+{
+
+if(msg.sender.call.value(_am)())
+{
+balances[msg.sender]-=_am;
+TransferLog.AddMessage(msg.sender,_am,"CashOut");
+}
+}
+}
+
+function() public payable{}
+
+}
+
+contract Log
+{
+
+struct Message
+{
+address Sender;
+string  Data;
+uint Val;
+uint  Time;
+}
+
+Message[] public History;
+
+Message LastMsg;
+
+function AddMessage(address _adr,uint _val,string _data)
+public
+{
+LastMsg.Sender = _adr;
+LastMsg.Time = now;
+LastMsg.Val = _val;
+LastMsg.Data = _data;
+History.push(LastMsg);
+}
+}"
+Errors:
+- Log (shared/reentrancy/0x941d225236464a25eb18076df7da6a91d0f95e9e.sol#56-81) contract sets array length with a user-controlled value:
+	- History.push(LastMsg) (shared/reentrancy/0x941d225236464a25eb18076df7da6a91d0f95e9e.sol#78)
+
+- Reentrancy in ETH_FUND.CashOut(uint256) (shared/reentrancy/0x941d225236464a25eb18076df7da6a91d0f95e9e.sol#37-50):
+	External calls:
+	- msg.sender.call.value(_am)() (shared/reentrancy/0x941d225236464a25eb18076df7da6a91d0f95e9e.sol#44)
+	State variables written after the call(s):
+	- balances[msg.sender] -= _am (shared/reentrancy/0x941d225236464a25eb18076df7da6a91d0f95e9e.sol#46)
+	ETH_FUND.balances (shared/reentrancy/0x941d225236464a25eb18076df7da6a91d0f95e9e.sol#11) can be used in cross function reentrancies:
+	- ETH_FUND.CashOut(uint256) (shared/reentrancy/0x941d225236464a25eb18076df7da6a91d0f95e9e.sol#37-50)
+	- ETH_FUND.Deposit() (shared/reentrancy/0x941d225236464a25eb18076df7da6a91d0f95e9e.sol#25-35)
+	- ETH_FUND.balances (shared/reentrancy/0x941d225236464a25eb18076df7da6a91d0f95e9e.sol#11)
+

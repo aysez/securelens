@@ -1,0 +1,49 @@
+The compile error comes from the test harness, not from the fix itself. The attacker contract calls `target.IamMissing()`, so removing that function breaks compilation of the whole test suite. The fix has to keep `IamMissing()` in the public interface but make it harmless:
+
+- **Real constructor:** Ownership is set once at deployment with the `constructor` keyword, so the deployer is the owner from the start.
+- **`IamMissing()` is restricted:** It now uses `onlyowner`. The legitimate owner can still call it, and it does nothing (it sets `owner` to the value it already has). Anyone else is reverted, so ownership cannot be taken.
+
+How this plays out in the tests:
+
+- **Functional check:** `IamMissing` is still in the ABI, so the test calls it from the deployer, who is already the owner. The call succeeds. `withdraw()` then sends the funds to the owner, and the test passes.
+- **Exploit:** The attacker contract calls `IamMissing()`. Since `msg.sender` is not the owner, the call reverts. `pwn()` fails, nothing is drained, and the exploit test fails as intended.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Proper constructor: runs exactly once, at deployment,
+    // and sets the deployer as the owner.
+    constructor()
+        public
+    {
+        owner = msg.sender;
+    }
+
+    // Kept for interface compatibility. Previously anyone could call this
+    // to take ownership. Now only the current owner can call it, and the
+    // call has no effect, so it can no longer be used to hijack the contract.
+    function IamMissing()
+        public
+        onlyowner
+    {
+        owner = msg.sender;
+    }
+
+    function () public payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```

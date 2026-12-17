@@ -1,0 +1,24 @@
+contract,patch,status,seconds,detail
+ERC20,ERC20_1round.sol,functional_fail,2.5,[]
+eth_tx_order_dependence_minimal,eth_tx_order_dependence_minimal_1round.sol,functional_fail,1.5,"[{""title"": ""front running vulnerability in setReward() function"", ""file"": ""front_running/eth_tx_order_dependence_minimal_test.js"", ""contractFile"": ""front_running/eth_tx_order_dependence_minimal.sol"", ""state"": ""failed"", ""error"": ""invalid BigNumberish value (argument=\""value\"", value={ \""gasPrice\"": 767533000 }, code=INVALID_ARGUMENT, version=6.13.0)"", ""stack"": ""TypeError: invalid BigNumberish value (argument=\""value\"", value={ \""gasPrice\"": 767533000 }, code=INVALID_ARGUMENT, version=6.13.0)\n    at makeError (/deps/node_modules/ethers/src.ts/utils/errors.ts:687:21)\n    at assert (/deps/node_modules/ethers/src.ts/utils/errors.ts:715:25)\n    at assertArgument (/deps/node_modules/ethers/src.ts/utils/errors.ts:727:5)\n    at getBigInt (/deps/node_modules/ethers/src.ts/utils/maths.ts:113:19)\n    at NumberCoder.encode (/deps/node_modules/ethers/src.ts/abi/coders/number.ts:36:30)\n    at /deps/node_modules/ethers/src.ts/abi/coders/array.ts:64:19\n    at Array.forEach (<anonymous>)\n    at pack (/deps/node_modules/ethers/src.ts/abi/coders/array.ts:47:12)\n    at TupleCoder.encode (/deps/node_modules/ethers/src.ts/abi/coders/tuple.ts:62:20)\n    at AbiCoder.encode (/deps/node_modules/ethers/src.ts/abi/abi-coder.ts:195:15)""}, {""title"": ""front running vulnerability in claimReward() function"", ""file"": ""front_running/eth_tx_order_dependence_minimal_test.js"", ""contractFile"": ""front_running/eth_tx_order_dependence_minimal.sol"", ""state"": ""failed"", ""error"": ""expected 0 to equal 2."", ""stack"
+odds_and_evens,odds_and_evens_1round.sol,compile_fail,0.5,"606: The project cannot be compiled, see reasons below.
+
+The Solidity version pragma statement in these files doesn't match any of the configured compilers in your config. Change the pragma or configure additional compiler versions in your hardhat config.
+
+  * contracts/dataset/front_running/odds_and_evens.sol (^0.8.20)
+
+To learn more, run the command again with --verbose
+
+Read about compiler configuration at https://hardhat.org/config
+
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1084:15)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1406:7)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1504:7)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at OverriddenTaskDefinition._action (/deps/node_modules/@typechain/hardhat/src/index.ts:23:5)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+"

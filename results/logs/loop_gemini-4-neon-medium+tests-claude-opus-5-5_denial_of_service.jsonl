@@ -1,0 +1,8 @@
+{"model": "gemini-4-neon-medium", "contract": "auction", "phase": "repair", "iter": 0, "status": "ran", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:33:14"}
+{"model": "gemini-4-neon-medium", "contract": "auction", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:33:43"}
+{"model": "gemini-4-neon-medium", "contract": "dos_address", "phase": "repair", "iter": 0, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T05:33:46"}
+{"model": "gemini-4-neon-medium", "contract": "dos_address", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:34:15"}
+{"model": "gemini-4-neon-medium", "contract": "dos_number", "phase": "repair", "iter": 0, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T05:34:18"}
+{"model": "gemini-4-neon-medium", "contract": "dos_number", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:34:47"}
+{"model": "gemini-4-neon-medium", "contract": "dos_simple", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:34:49"}
+{"model": "gemini-4-neon-medium", "contract": "dos_simple", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:35:10"}

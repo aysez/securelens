@@ -1,0 +1,16 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract Overflow {
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        require(value <= uint256(-1) - sellerBalance);
+
+        sellerBalance += value;
+        return true;
+    }
+}
+```
+
+The `require` statement prevents integer overflow by ensuring the addition cannot exceed the maximum `uint256` value. The function also explicitly returns `true` on success.

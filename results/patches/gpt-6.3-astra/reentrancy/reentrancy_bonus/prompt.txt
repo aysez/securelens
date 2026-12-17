@@ -1,0 +1,40 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus{
+
+
+mapping (address => uint) private userBalances;
+mapping (address => bool) private claimedBonus;
+mapping (address => uint) private rewardsForA;
+
+function withdrawReward(address recipient) public {
+uint amountToWithdraw = rewardsForA[recipient];
+rewardsForA[recipient] = 0;
+(bool success, ) = recipient.call.value(amountToWithdraw)("");
+require(success);
+}
+
+function getFirstWithdrawalBonus(address recipient) public {
+require(!claimedBonus[recipient]); 
+
+rewardsForA[recipient] += 100;
+
+withdrawReward(recipient); 
+claimedBonus[recipient] = true;
+}
+}"
+Errors:
+- Reentrancy_bonus.withdrawReward(address) (shared/reentrancy/reentrancy_bonus.sol#16-21) sends eth to arbitrary user
+	Dangerous calls:
+	- (success) = recipient.call.value(amountToWithdraw)() (shared/reentrancy/reentrancy_bonus.sol#19)
+
+- Reentrancy in Reentrancy_bonus.getFirstWithdrawalBonus(address) (shared/reentrancy/reentrancy_bonus.sol#23-30):
+	External calls:
+	- withdrawReward(recipient) (shared/reentrancy/reentrancy_bonus.sol#28)
+		- (success) = recipient.call.value(amountToWithdraw)() (shared/reentrancy/reentrancy_bonus.sol#19)
+	State variables written after the call(s):
+	- claimedBonus[recipient] = true (shared/reentrancy/reentrancy_bonus.sol#29)
+	Reentrancy_bonus.claimedBonus (shared/reentrancy/reentrancy_bonus.sol#13) can be used in cross function reentrancies:
+	- Reentrancy_bonus.getFirstWithdrawalBonus(address) (shared/reentrancy/reentrancy_bonus.sol#23-30)
+

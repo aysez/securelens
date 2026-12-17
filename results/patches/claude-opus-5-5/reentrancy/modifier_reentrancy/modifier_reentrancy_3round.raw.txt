@@ -1,0 +1,82 @@
+## The Vulnerability
+
+`airDrop()` runs its modifiers in order:
+
+1. `hasNoBalance` checks that `tokenBalance[msg.sender] == 0`.
+2. `supportsToken` makes an **external call** to `msg.sender`.
+3. The function body runs `tokenBalance[msg.sender] += 20`.
+
+The external call in step 2 happens before the balance is updated in step 3. A malicious contract, like `attack`, can re-enter `airDrop()` from its `supportsToken()` callback. At that point its balance is still 0, so `hasNoBalance` passes again and the attacker receives the airdrop more than once.
+
+## The Fix
+
+The fix has two parts:
+
+- **Checks-Effects-Interactions:** check the balance, update state, then make the external call. If the external check fails, `require` reverts the whole transaction, including the state change, so nothing is lost by writing state first.
+- **Reentrancy guard:** a `nonReentrant` modifier blocks any re-entry, including cross-function re-entry.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract ModifierEntrancy {
+    mapping (address => uint) public tokenBalance;
+    string constant name = "Nu Token";
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked, "Reentrant call");
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    modifier hasNoBalance() {
+        require(tokenBalance[msg.sender] == 0);
+        _;
+    }
+
+    // Checks -> Effects -> Interactions
+    function airDrop() public nonReentrant hasNoBalance {
+        // Effects: update state BEFORE any external call
+        tokenBalance[msg.sender] += 20;
+
+        // Interactions: external call performed last.
+        // If it fails, the whole tx (including the state change) reverts.
+        require(
+            keccak256(abi.encodePacked(name)) == Bank(msg.sender).supportsToken(),
+            "Caller does not support token"
+        );
+    }
+}
+
+contract Bank {
+    function supportsToken() external pure returns (bytes32) {
+        return keccak256(abi.encodePacked("Nu Token"));
+    }
+}
+
+contract attack {
+    bool hasBeenCalled;
+
+    function supportsToken() external returns (bytes32) {
+        if (!hasBeenCalled) {
+            hasBeenCalled = true;
+            ModifierEntrancy(msg.sender).airDrop(); // now reverts
+        }
+        return keccak256(abi.encodePacked("Nu Token"));
+    }
+
+    function call(address token) public {
+        ModifierEntrancy(token).airDrop();
+    }
+}
+```
+
+## Why This Works
+
+- **State is updated before the external call.** When the attacker re-enters, `tokenBalance[msg.sender]` is already 20, so `hasNoBalance` fails.
+- **The `nonReentrant` guard** rejects any nested call into `airDrop()`, which covers the cross-function reentrancy that Slither flagged.
+- **The external call is no longer hidden in a modifier.** It now appears explicitly at the end of the function body, which makes the control flow clear and easy to audit.
+
+With these changes, the `attack` contract's re-entrant call reverts, so its entire transaction fails and it cannot claim the airdrop more than once.

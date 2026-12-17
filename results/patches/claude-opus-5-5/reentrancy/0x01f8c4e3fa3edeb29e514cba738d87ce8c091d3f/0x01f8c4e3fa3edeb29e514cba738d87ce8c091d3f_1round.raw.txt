@@ -1,0 +1,139 @@
+## Fixed Contract
+
+The main bug is **reentrancy** in `Collect`. It sends ETH with `msg.sender.call.value(_am)()` before it reduces the balance. A malicious contract can re-enter `Collect` from its fallback function and withdraw repeatedly against the same balance.
+
+The fix applies the **Checks-Effects-Interactions** pattern: the balance is reduced *before* the external call, and restored if the transfer fails. I also added a `nonReentrant` guard and owner-only access control on the setup functions.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PERSONAL_BANK
+{
+    mapping (address=>uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+
+    bool intitalized;
+
+    address public owner;
+
+    bool private locked;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PERSONAL_BANK()
+    public
+    {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        if(intitalized) revert();
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        if(intitalized) revert();
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        // Checks
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects (state updated BEFORE the external call)
+        balances[msg.sender] -= _am;
+
+        // Interaction
+        if (!msg.sender.call.value(_am)())
+        {
+            // Restore the balance if the transfer failed
+            balances[msg.sender] += _am;
+            revert();
+        }
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Changes
+
+1. **Reentrancy fix (main issue):** `balances[msg.sender] -= _am` now runs before `msg.sender.call.value(_am)()`. A re-entrant call sees the already-reduced balance and fails the checks. If the call fails, the whole transaction reverts, so no funds are lost.
+2. **`nonReentrant` modifier:** A mutex lock that blocks any re-entry into `Collect` as an extra safeguard.
+3. **`Collect` is no longer `payable`:** A withdrawal function shouldn't accept ETH. Any ETH sent with it would not have been credited to the sender.
+4. **Access control:** `SetMinSum`, `SetLogFile` and `Initialized` were callable by anyone. An attacker could point `Log` to a malicious contract, which is a known honeypot pattern that makes `Collect` revert, or change `MinSum`. They are now restricted to the owner.
+
+The `History.push` warning from the tool is low severity. Each push only adds one element, and the caller pays the gas. If needed, you can restrict `AddMessage` to the bank contract only, or cap the length of `History`.

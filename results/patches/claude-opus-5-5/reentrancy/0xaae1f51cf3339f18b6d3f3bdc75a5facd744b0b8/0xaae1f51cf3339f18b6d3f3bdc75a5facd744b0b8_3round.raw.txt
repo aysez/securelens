@@ -1,0 +1,146 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract DEP_BANK
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function DEP_BANK() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    // Lets the deployer authorize the bank contract as the only writer
+    function setOwner(address _owner) public onlyOwner {
+        require(_owner != address(0));
+        owner = _owner;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+# What Changed
+
+## 1. Reentrancy in `Collect`
+**Problem:** `msg.sender.call.value(_am)()` sends Ether and forwards all remaining gas *before* the balance is reduced. An attacker's fallback function can call `Collect` again and again while its recorded balance is still unchanged. That lets it drain the contract.
+
+**Fix:**
+- **Checks-Effects-Interactions:** the code now runs `balances[msg.sender] -= _am` *before* sending Ether.
+- **`transfer()` instead of `call.value()`:** it forwards only 2300 gas and reverts automatically on failure.
+- I also removed `payable` from `Collect`, since it should not accept Ether.
+
+## 2. Unprotected initialization
+**Problem:** Anyone could call `SetMinSum`, `SetLogFile` and `Initialized`. An attacker could:
+- point `Log` to a malicious contract (a known honeypot pattern),
+- or front-run initialization.
+
+**Fix:** Added an `owner` and an `onlyOwner` modifier to these functions. I also replaced the deprecated `throw` with `require`.
+
+## 3. User-controlled array growth in `LogFile`
+**Problem:** Anyone could call `AddMessage` and grow `History` without limit.
+
+**Fix:** `AddMessage` is now `onlyOwner`. After deploying both contracts, call `LogFile.setOwner(<DEP_BANK address>)` so only the bank can write log entries. Each write still costs one push per legitimate deposit or withdrawal, so arbitrary users can no longer bloat storage directly.

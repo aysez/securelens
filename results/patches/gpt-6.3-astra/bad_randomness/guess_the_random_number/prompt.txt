@@ -1,0 +1,35 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.21;
+
+contract GuessTheRandomNumberChallenge {
+uint8 answer;
+
+function GuessTheRandomNumberChallenge() public payable {
+require(msg.value == 1 ether);
+
+answer = uint8(keccak256(block.blockhash(block.number - 1), now));
+}
+
+function isComplete() public view returns (bool) {
+return address(this).balance == 0;
+}
+
+function guess(uint8 n) public payable {
+require(msg.value == 1 ether);
+
+if (n == answer) {
+msg.sender.transfer(2 ether);
+}
+}
+}"
+Errors:
+- GuessTheRandomNumberChallenge.guess(uint8) (shared/bad_randomness/guess_the_random_number.sol#22-28) sends eth to arbitrary user
+	Dangerous calls:
+	- msg.sender.transfer(2000000000000000000) (shared/bad_randomness/guess_the_random_number.sol#26)
+
+- GuessTheRandomNumberChallenge.guess(uint8) (shared/bad_randomness/guess_the_random_number.sol#22-28) uses a dangerous strict equality:
+	- n == answer (shared/bad_randomness/guess_the_random_number.sol#25)
+
+- GuessTheRandomNumberChallenge.isComplete() (shared/bad_randomness/guess_the_random_number.sol#18-20) uses a dangerous strict equality:
+	- address(this).balance == 0 (shared/bad_randomness/guess_the_random_number.sol#19)
+

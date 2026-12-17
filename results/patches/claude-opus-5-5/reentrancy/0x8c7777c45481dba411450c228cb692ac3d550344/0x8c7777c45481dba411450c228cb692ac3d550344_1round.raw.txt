@@ -1,0 +1,118 @@
+# Fixed Contract
+
+There are two problems in the original code.
+
+1. **Reentrancy in `CashOut`.** The contract sends Ether with `msg.sender.call.value(_am)()` before it reduces `balances[msg.sender]`. An attacker's fallback function can call `CashOut` again while the old balance is still recorded, and repeat this until the vault is empty.
+2. **Anyone can write to `Log`.** `AddMessage` is public, so any address can push entries and grow `History` without limit. The vault also accepts any `_log` address in its constructor. That address could point to a malicious contract that, for example, reverts on `"CashOut"`, which is a common honeypot pattern.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+
+    Log public TransferLog;
+
+    uint public MinDeposit = 1 ether;
+
+    bool private locked;
+
+    modifier noReentrancy() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function ETH_VAULT()
+    public
+    {
+        // The vault deploys its own Log, so the logger cannot be malicious
+        // and only this vault is allowed to write to it.
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    noReentrancy
+    {
+        require(msg.value >= MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    noReentrancy
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interactions
+        msg.sender.transfer(_am);   // reverts (and rolls back the state) on failure
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender;   // the ETH_VAULT that deployed it
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time   = now;
+        LastMsg.Val    = _val;
+        LastMsg.Data   = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Changes
+
+**Reentrancy fixes**
+- **Checks-Effects-Interactions:** `CashOut` now reduces `balances[msg.sender]` before sending any Ether.
+- **Safer transfer:** `msg.sender.transfer(_am)` replaces `call.value()`. It forwards only 2300 gas and reverts the whole transaction if the transfer fails, so the balance deduction is rolled back too.
+- **Reentrancy guard:** the `noReentrancy` mutex on `Deposit` and `CashOut` blocks cross-function reentrancy through the shared `balances` mapping.
+- **No `payable` on `CashOut`:** the function never needs to receive Ether.
+
+**Log fixes**
+- **Access control:** `AddMessage` is now `onlyOwner`, so arbitrary users can no longer grow `History`.
+- **Self-deployed logger:** the vault creates its own `Log` instead of accepting an external address, which removes the hidden-logger honeypot risk.
+
+**Other small changes**
+- **`require` instead of silent `if`s:** invalid calls now revert instead of quietly doing nothing.
+- **Deposit minimum:** the check changed from `>` to `>=`, so a deposit of exactly `MinDeposit` is accepted.

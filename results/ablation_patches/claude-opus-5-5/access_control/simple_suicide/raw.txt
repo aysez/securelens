@@ -1,0 +1,41 @@
+The current patch is correct, so the fixed contract below makes no functional changes.
+
+**Why it works:**
+- **The vulnerability:** in the original, anyone could call `sudicideAnyone()` and destroy the contract, collecting its balance.
+- **The fix:** an `owner` is set to the deployer at deployment. The `onlyOwner` modifier makes every other caller revert, and the contract's state and balance stay intact.
+- **Honest use is preserved:** the deployer can still call `sudicideAnyone()` exactly as before.
+- **Interface unchanged:** the contract name and function name are the same. The constructor takes no parameters, just like the original's implicit default constructor. The only addition is the `owner()` getter, which is read-only.
+- **Recipient:** paying to `owner` instead of `msg.sender` changes nothing, because the modifier guarantees they are the same address.
+- **Compiler compatibility:** the old-style constructor (a function named after the contract) compiles on every `0.4.x` version. From 0.4.22 onward it only produces a deprecation warning.
+
+```solidity
+pragma solidity ^0.4.0;
+
+contract SimpleSuicide {
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Old-style constructor (valid for all 0.4.x compilers).
+    // If compiling with >=0.4.22 only, this may be written as:
+    //   constructor() public { owner = msg.sender; }
+    function SimpleSuicide() public {
+        owner = msg.sender;
+    }
+
+    // Only the deployer (owner) may destroy the contract; funds go to the owner.
+    function sudicideAnyone() public onlyOwner {
+        selfdestruct(owner);
+    }
+
+}
+```
+
+**Expected regression-test results:**
+1. When a non-owner calls `sudicideAnyone()`, the call reverts, and the contract code and balance remain.
+2. When the owner calls `sudicideAnyone()`, the call succeeds, the contract code is removed, and the balance goes to the owner.
+3. `owner()` returns the deployer address.

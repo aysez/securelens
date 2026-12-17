@@ -1,0 +1,41 @@
+Here is the fixed contract:
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+    mapping (address => uint) credit;
+    uint balance;
+
+    function withdrawAll() public {
+        uint oCredit = credit[msg.sender];
+        if (oCredit > 0) {
+            // Effects: update all state BEFORE the external call
+            credit[msg.sender] = 0;
+            balance -= oCredit;
+
+            // Interaction: external call happens last
+            bool callResult = msg.sender.call.value(oCredit)();
+            require(callResult);
+        }
+    }
+
+    function deposit() public payable {
+        credit[msg.sender] += msg.value;
+        balance += msg.value;
+    }
+}
+```
+
+**What was wrong:** `withdrawAll()` sent Ether to `msg.sender` before setting `credit[msg.sender] = 0`. A malicious contract could re-enter `withdrawAll()` from its fallback function. Its `credit` would still show the full amount, so it could withdraw repeatedly and drain the contract. This is the classic DAO attack.
+
+**The fix (Checks-Effects-Interactions pattern):**
+1. **Checks:** `if (oCredit > 0)`
+2. **Effects:** `credit[msg.sender] = 0;` and `balance -= oCredit;` now run before the call.
+3. **Interactions:** the `call.value()` happens last.
+
+If a reentrant call happens, it sees `credit[msg.sender] == 0` and does nothing. If the external call fails, `require(callResult)` reverts the whole transaction, including the state changes, so no funds are lost. Cross-function reentrancy through `deposit()` is also harmless now, because `credit` is already cleared before control leaves the contract.
+
+**Optional hardening:**
+- Use `msg.sender.transfer(oCredit);` instead of `call.value()`. It forwards only 2300 gas and reverts automatically on failure. The trade-off is that recipients with expensive fallback functions can't receive funds.
+- Add a reentrancy-guard modifier, such as a `bool locked` mutex or OpenZeppelin's `ReentrancyGuard`, for defense in depth.

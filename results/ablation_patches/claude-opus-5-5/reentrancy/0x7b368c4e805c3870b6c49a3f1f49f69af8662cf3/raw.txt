@@ -1,0 +1,122 @@
+# Review of the current patch
+
+The reentrancy fix itself is correct. `Collect` now follows Checks-Effects-Interactions and also has a `nonReentrant` lock. However, the patch makes several changes beyond what is needed to stop the attack, and some of them break honest usage or change the interface.
+
+1. **`Log.AddMessage` is now `onlyWriter`.** This is the most serious regression. With the original deployment flow (deploy `Log`, then deploy `W_WALLET(log)`), nobody calls `setWriter`. As a result, every `Put` call and the fallback function revert, so honest users cannot deposit at all. It also adds new public functions and state (`setWriter`, `owner`, `writer`) to `Log`, which changes its interface.
+2. **`Collect` is no longer `payable`.** This changes the public interface. A call to `Collect` that sends ether, which worked before, would now revert.
+3. **The `if` conditions became `require`s.** Before, a call that failed the checks simply did nothing and succeeded. Now it reverts. These are new failure modes for honest callers and are not needed to stop reentrancy.
+4. **`require(log != address(0))` in the constructor** is a new precondition that was not needed.
+
+# Corrected contract
+
+The minimal fix is:
+- Deduct the balance before the external call.
+- Restore the balance if the call fails, which keeps the original "no deduction on failure" semantics.
+- Keep the reentrancy guard as defense-in-depth.
+- Leave everything else as in the original.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract W_WALLET
+{
+    function Put(uint _unlockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime>now?_unlockTime:now;
+        LogFile.AddMessage(msg.sender,msg.value,"Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    {
+        // Reentrancy guard: blocks re-entering Collect during the external call
+        require(!locked);
+        locked = true;
+
+        Holder storage acc = Acc[msg.sender];
+        if( acc.balance>=MinSum && acc.balance>=_am && now>acc.unlockTime)
+        {
+            // Effects BEFORE interaction
+            acc.balance-=_am;
+
+            if(msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender,_am,"Collect");
+            }
+            else
+            {
+                // Transfer failed: restore balance (same outcome as original on failure)
+                acc.balance+=_am;
+            }
+        }
+
+        locked = false;
+    }
+
+    function() 
+    public 
+    payable
+    {
+        Put(0);
+    }
+
+    struct Holder   
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+}
+
+
+contract Log 
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+# Why this works
+
+- **The attack is blocked.** The balance is reduced before `call.value` runs. If the receiver re-enters `Collect`, the `locked` check makes that call revert. Even without the lock, the re-entrant call would see the already-reduced balance. Either way, a single deposit can no longer be withdrawn more than once.
+- **Honest behaviour is unchanged:**
+  - `Put` and the fallback work with the original two-step deployment and need no extra setup.
+  - `Collect` keeps its `payable` signature and its silent no-op when the checks fail.
+  - A failed transfer leaves the balance intact, exactly as in the original.
+  - `Log` is identical to the original.
+- **The interface is preserved.** Contract names, constructor parameters, and public functions and getters (`Acc`, `MinSum`, `History`) are the same. The only addition is a `private` state variable, which does not appear in the ABI.

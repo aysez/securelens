@@ -1,0 +1,32 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.24;
+
+
+
+contract Map {
+address public owner;
+uint256[] map;
+
+function set(uint256 key, uint256 value) public {
+if (map.length <= key) {
+map.length = key + 1;
+}
+
+map[key] = value;
+}
+
+function get(uint256 key) public view returns (uint256) {
+return map[key];
+}
+function withdraw() public{
+require(msg.sender == owner);
+msg.sender.transfer(address(this).balance);
+}
+}"
+Errors:
+- Map (shared/access_control/mapping_write.sol#11-30) contract sets array length with a user-controlled value:
+	- map.length = key + 1 (shared/access_control/mapping_write.sol#17)
+
+- Map.owner (shared/access_control/mapping_write.sol#12) is never initialized. It is used in:
+	- Map.withdraw() (shared/access_control/mapping_write.sol#26-29)
+

@@ -1,0 +1,67 @@
+The supplied “exploit” test checks legitimate deposit accounting. It does not exercise the unchecked low-level call vulnerability. Making that test fail would break normal functionality.
+
+The corrected contract below checks the return value of the low-level call and preserves the patched public interface.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+    address public Owner;
+
+    constructor() public {
+        Owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == Owner, "Unauthorized");
+        _;
+    }
+
+    function transferOwner(address _owner) public onlyOwner {
+        require(_owner != address(0), "Invalid owner");
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable {
+        bool success = target.call.value(msg.value)(data);
+        require(success, "External call failed");
+    }
+}
+
+contract VaultProxy is Proxy {
+    mapping(address => uint256) public Deposits;
+
+    function () public payable { }
+
+    function Vault() public payable onlyOwner {
+        deposit();
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.5 ether) {
+            uint256 newBalance = Deposits[msg.sender] + msg.value;
+            require(newBalance >= Deposits[msg.sender], "Overflow");
+            Deposits[msg.sender] = newBalance;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount > 0 && Deposits[msg.sender] >= amount) {
+            Deposits[msg.sender] -= amount;
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+**Expected results**
+
+| Test | Expected result |
+|---|---|
+| Functional check | PASS |
+| Credits valid deposits | PASS |
+| Unchecked low-level call vulnerability | Fixed |
+
+The existing patch already addresses the labelled `UNCHECKED_LL_CALLS` vulnerability equivalently. The supplied tests cannot distinguish the vulnerable implementation from the repaired implementation because neither exercises a failed external call.
+
+**The two requested test outcomes are incompatible with preserving honest deposit behaviour.** The benchmark's exploit classification needs correction.

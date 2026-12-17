@@ -1,0 +1,115 @@
+The patch fixes the reentrancy, but it also adds new restrictions that break normal use:
+
+| Change in current patch | Problem |
+|---|---|
+| `require(msg.value >= MinDeposit)` in `Deposit` | The original silently accepted smaller deposits without crediting them. Now they revert. |
+| `require(_am > 0)` in `CashOut` | A new precondition the original didn't have. |
+| `msg.sender.transfer(_am)` | The 2300-gas stipend breaks honest contract wallets (multisigs, proxies) that worked with `call.value`. A failed send also now reverts, where the original kept the balance. |
+| `nonReentrant` on `Deposit` and `CashOut` | Not needed once Checks-Effects-Interactions (CEI) ordering is applied. |
+| `onlyWriter` on `Log.AddMessage` | Adds an access restriction to a public function that was open before. |
+| `onlyOwner`: `tx.origin` changed to `msg.sender`, plus `require(_lib != 0)` | Changes who may call `setLog`, which is unrelated to the labelled bug. |
+
+The minimal fix is to apply CEI in `CashOut`:
+1. Debit the balance before the external call.
+2. Keep `call.value` so contract wallets still work.
+3. If the send fails, restore the balance, which matches the original "no-op on failure" behaviour.
+
+During any re-entrant call, `balances[msg.sender]` has already been reduced. A re-entrant `CashOut` therefore can't withdraw more than the caller actually holds.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit
+{
+    mapping (address => uint) public balances;
+        
+    uint public MinDeposit = 1 ether;
+    address public owner;
+    
+    Log TransferLog;
+    
+    modifier onlyOwner() {
+        require(tx.origin == owner);
+        _;
+    }    
+    
+    function PrivateDeposit()
+    {
+        owner = msg.sender;
+        TransferLog = new Log();
+    }
+    
+    function setLog(address _lib) onlyOwner
+    {
+        TransferLog = Log(_lib);
+    }    
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value >= MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // FIX (reentrancy): Checks-Effects-Interactions.
+            // Debit the balance BEFORE the external call so that any
+            // re-entrant call sees the already-reduced balance.
+            balances[msg.sender]-=_am;
+
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                // Send failed: restore the balance (same net effect as the
+                // original, where a failed send left the balance untouched).
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() public payable{}    
+}
+
+contract Log 
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+Behaviour of the fixed contract:
+- **Reentrancy attack:** a malicious fallback that re-calls `CashOut(_am)` finds its balance already reduced. The nested call either withdraws only the remaining legitimate funds or does nothing, so the contract can't be drained.
+- **Honest users:**
+  - Deposits behave exactly as before.
+  - Withdrawals by EOAs and by contract wallets that need more than 2300 gas still work.
+  - Failed sends leave the balance intact, as in the original.
+  - The interface, `Log` contract and owner logic are unchanged.

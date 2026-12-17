@@ -1,0 +1,37 @@
+The patched version correctly removes the vulnerability while preserving the contract's public interface and normal behavior:
+
+- **Fixes the confused sign (`SWC-105`)**: Changing `require(amount >= balances[msg.sender])` to `require(amount <= balances[msg.sender])` in `withdraw` prevents users from withdrawing more than their deposited balance and eliminates the resulting uint256 underflow.
+- **Follows checks-effects-interactions**: Updating `balances[msg.sender] -= amount` before `msg.sender.transfer(amount)` prevents reentrancy.
+- **Preserves existing behavior**: `deposit` keeps the same overflow/non-zero guard (using `require` instead of `assert`), `migrateTo` retains the `creator == msg.sender` check with non-deprecated `address(this).balance`, and no extra preconditions are introduced.
+
+Here is the verified fixed contract:
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        require(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        to.transfer(address(this).balance);
+    }
+}
+```

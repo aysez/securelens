@@ -1,0 +1,116 @@
+# Fixed `PrivateBank` contract
+
+The fix moves the balance update before the external call, restricts who can write to the log, and lets `PrivateBank` deploy its own `Log`.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log public TransferLog;
+
+    // The bank deploys its own Log, so a malicious contract
+    // cannot be passed in as the log.
+    function PrivateBank() public
+    {
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value >= MinDeposit);
+
+        // Overflow guard
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction: last step.
+        // transfer() forwards only 2300 gas and reverts on failure.
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender;   // the PrivateBank that deployed this Log
+    }
+
+    // Only the owning bank can add entries, so users cannot grow History
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time   = now;
+        LastMsg.Val    = _val;
+        LastMsg.Data   = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What changed
+
+**1. Reentrancy in `CashOut`**
+- **Before:** the contract sent Ether with `msg.sender.call.value(_am)()` first, then reduced `balances[msg.sender]`. During that call, an attacker's fallback function could call `CashOut` (or `Deposit`) again while the old balance was still recorded, and drain the contract.
+- **After:**
+  - The function now follows checks-effects-interactions: it validates, updates the balance and log, and sends Ether last.
+  - `call.value()` is replaced by `transfer()`, which forwards only 2300 gas and reverts automatically on failure, so a failed payment also undoes the balance change.
+
+**2. User-controlled array growth in `Log`**
+- **Before:** anyone could call `AddMessage` directly and push entries into `History` without limit.
+- **After:** `Log` records its deployer as `owner`, and the `onlyOwner` modifier means only the `PrivateBank` contract can append to `History`.
+
+**3. External `Log` address (honeypot pattern)**
+- The original constructor accepted any address as the `Log`. This contract is a known honeypot: the deployer passes a malicious contract with the same `AddMessage` signature that reverts on `CashOut` for everyone except the owner.
+- Having the bank deploy its own `Log` with `new Log()` removes that trust problem.
+
+**Other small hardening**
+- `require()` replaces the silent `if` checks, so invalid deposits and withdrawals revert instead of quietly keeping the Ether.
+- `Deposit` has an overflow check.
+- Functions have explicit `public` visibility.
+- `CashOut` rejects zero amounts.

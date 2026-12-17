@@ -1,0 +1,20 @@
+The current patched version is already sound:
+
+- **Overflow prevention:** For unsigned 256-bit integers, `balance + deposit` wraps around if and only if `(balance + deposit) % 2^256 < balance` (since `deposit <= 2^256 - 1`). Checking `require(newBalance >= balance, "Integer overflow");` catches every possible overflow and reverts before modifying `balance`.
+- **Compatibility & interface:** `require(bool, string)` is supported in Solidity `0.4.25`. Normal non-overflowing additions (including `deposit == 0` and sums up to `type(uint256).max`) succeed as before, and the contract name, state variable, and `add(uint256)` signature remain unchanged.
+
+Here is the full contract:
+
+```solidity
+pragma solidity 0.4.25;
+
+contract Overflow_Add {
+    uint public balance = 1;
+
+    function add(uint256 deposit) public {
+        uint256 newBalance = balance + deposit;
+        require(newBalance >= balance, "Integer overflow");
+        balance = newBalance;
+    }
+}
+```

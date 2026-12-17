@@ -1,0 +1,33 @@
+### Review
+
+The current patched version correctly fixes the integer underflow vulnerability at `count -= input`:
+
+1. **Vulnerability removed**: Adding `require(count >= input);` before `count -= input;` prevents `uint256` underflow when `input > count` (which would otherwise wrap `count` around to a large value after `init()` has been called).
+2. **Normal behavior & interface preserved**:
+   - The contract name, state variables, and public ABI (`count()`, `init()`, `run(uint256)`) are unchanged (functions without explicit visibility in Solidity `0.4.23` default to `public`).
+   - Calling `run(input)` before `init()` still returns early without reverting.
+   - Calling `run(input)` after `init()` with any non-underflowing `input <= count` succeeds identically to the original contract.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxMultiFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function init() public {
+        initialized = 1;
+    }
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            return;
+        }
+
+        require(count >= input);
+        count -= input;
+    }
+}
+```

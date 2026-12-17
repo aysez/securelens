@@ -1,0 +1,37 @@
+### Review of the Patched Version
+
+The patched version correctly fixes the uninitialized storage pointer vulnerability (SWC-109):
+
+1. **Vulnerability removed:** Changing `NameRecord newRecord;` to `NameRecord memory newRecord;` ensures `newRecord` is allocated in memory rather than defaulting to an uninitialized storage pointer at slot `0` (which previously allowed `newRecord.name = _name` to overwrite `unlocked` and bypass `require(unlocked)`).
+2. **Checks-first ordering:** Moving `require(unlocked);` to the start of `register` enforces the lock check before any work is performed, preserving the exact revert semantics when `unlocked` is `false` while avoiding unnecessary gas usage.
+3. **Interface & storage layout preserved:** The contract name, state variable layout, struct definition, and `register(bytes32, address)` signature remain identical, and no new preconditions are introduced.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract NameRegistrar {
+
+    bool public unlocked = false;
+
+    struct NameRecord {
+        bytes32 name;
+        address mappedAddress;
+    }
+
+    mapping(address => NameRecord) public registeredNameRecord;
+    mapping(bytes32 => address) public resolve;
+
+    function register(bytes32 _name, address _mappedAddress) public {
+        require(unlocked);
+
+        NameRecord memory newRecord;
+        newRecord.name = _name;
+        newRecord.mappedAddress = _mappedAddress;
+
+        resolve[_name] = _mappedAddress;
+        registeredNameRecord[msg.sender] = newRecord;
+    }
+}
+```

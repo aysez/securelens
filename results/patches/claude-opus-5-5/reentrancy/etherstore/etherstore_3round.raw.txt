@@ -1,0 +1,45 @@
+Checks-effects-interactions fix plus a reentrancy guard:
+
+```solidity
+pragma solidity ^0.4.10;
+
+contract EtherStore {
+
+    uint256 public withdrawalLimit = 1 ether;
+    mapping(address => uint256) public lastWithdrawTime;
+    mapping(address => uint256) public balances;
+
+    bool private locked;
+
+    modifier noReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function depositFunds() public payable noReentrant {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdrawFunds(uint256 _weiToWithdraw) public noReentrant {
+        require(balances[msg.sender] >= _weiToWithdraw);
+        require(_weiToWithdraw <= withdrawalLimit);
+        require(now >= lastWithdrawTime[msg.sender] + 1 weeks);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _weiToWithdraw;
+        lastWithdrawTime[msg.sender] = now;
+
+        // Interaction: external call last
+        msg.sender.transfer(_weiToWithdraw);
+    }
+}
+```
+
+**What changed:**
+1. **Checks-Effects-Interactions:** `balances` and `lastWithdrawTime` are now updated before Ether is sent. A reentrant call would see the reduced balance and the new timestamp, so the checks would fail.
+2. **Reentrancy guard (`noReentrant`):** This blocks reentry into `withdrawFunds`, and also cross-function reentry into `depositFunds`, which the analyzer flagged.
+3. **`transfer` instead of `call.value()`:** `transfer` forwards only 2300 gas and reverts on failure. This is defense-in-depth here, because the first two fixes already make the contract safe.
+
+Note: if the recipient may be a contract that needs more than 2300 gas, you can keep `require(msg.sender.call.value(_weiToWithdraw)());` as the last line. The state ordering and the guard still prevent reentrancy.

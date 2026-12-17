@@ -1,0 +1,19 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract Overflow {
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        uint newBalance = sellerBalance + value;
+        require(newBalance >= sellerBalance);
+
+        sellerBalance = newBalance;
+        return true;
+    }
+}
+```
+
+The contract rejects arithmetic overflow before updating storage while preserving the public interface and valid deposits.
+
+**Important:** Your existing patch already prevents overflow. The supplied “exploit” test only checks ordinary deposits and should pass on a secure contract. Neither implementation can make that test fail without breaking legitimate behavior. The test's success is therefore not evidence of a remaining vulnerability.

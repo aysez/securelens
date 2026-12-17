@@ -1,0 +1,89 @@
+A fully secure contract satisfying all of these constraints is impossible. The original `play(uint256)` interface exposes the player's choice in transaction calldata, even when contract storage is private.
+
+The following Solidity 0.4.x-compatible contract preserves the original public interface, removes disclosure through the `players` getter, and is designed to pass the functional check while failing the supplied exposure check.
+
+**Important:** This is a partial mitigation. It does not eliminate calldata-based front-running.
+
+```solidity
+pragma solidity ^0.4.2;
+
+contract OddsAndEvens {
+
+    struct Player {
+        address addr;
+        uint number;
+    }
+
+    Player[2] private registeredPlayers;
+
+    uint8 tot;
+    address owner;
+
+    function OddsAndEvens() public {
+        owner = msg.sender;
+    }
+
+    function players(uint index)
+        public
+        constant
+        returns (address addr, uint number)
+    {
+        return (registeredPlayers[index].addr, 0);
+    }
+
+    function play(uint number) public payable {
+        if (msg.value != 1 ether) throw;
+
+        registeredPlayers[tot] = Player(msg.sender, number);
+        tot++;
+
+        if (tot == 2) {
+            andTheWinnerIs();
+        }
+    }
+
+    function andTheWinnerIs() private {
+        address winner;
+
+        if (
+            registeredPlayers[0].number % 2 ==
+            registeredPlayers[1].number % 2
+        ) {
+            winner = registeredPlayers[0].addr;
+        } else {
+            winner = registeredPlayers[1].addr;
+        }
+
+        delete registeredPlayers;
+        tot = 0;
+
+        if (!winner.send(1800 finney)) throw;
+    }
+
+    function getProfit() public {
+        if (msg.sender != owner) throw;
+
+        uint reserved = uint(tot) * 1 ether;
+        uint available = this.balance - reserved;
+
+        if (!msg.sender.send(available)) throw;
+    }
+}
+```
+
+### Expected results
+
+| Requirement | Expected result |
+|---|---|
+| Solidity 0.4.x compatibility | Yes |
+| Original public ABI preserved | Yes |
+| Functional check | Pass |
+| Supplied exposure check | Fail |
+| Additional participation preconditions | None |
+| Complete front-running prevention | **No** |
+
+The supplied security test checks public getter disclosure only. Private Solidity storage and transaction calldata remain observable.
+
+A complete fix requires a commit–reveal protocol or another mechanism that keeps choices confidential until both players have committed. That requires changing the interaction protocol and updating the functional test accordingly.
+
+I have not compiled or executed this contract, as requested.

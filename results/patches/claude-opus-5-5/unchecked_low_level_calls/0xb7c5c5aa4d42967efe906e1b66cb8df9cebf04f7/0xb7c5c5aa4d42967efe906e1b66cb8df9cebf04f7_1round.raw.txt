@@ -1,0 +1,36 @@
+**Fixed contract:**
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract keepMyEther {
+    mapping(address => uint256) public balances;
+
+    function () payable public {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw() public {
+        uint256 amount = balances[msg.sender];
+        require(amount > 0);
+
+        // Effects: update state BEFORE the external call (Checks-Effects-Interactions)
+        balances[msg.sender] = 0;
+
+        // Interaction: check the return value and revert on failure
+        require(msg.sender.call.value(amount)());
+    }
+}
+```
+
+**What was fixed:**
+
+1. **Reentrancy.** The original code sent Ether before zeroing the balance. A malicious contract's fallback could call `withdraw()` again and be paid its balance repeatedly until the contract was empty. The fix follows the Checks-Effects-Interactions pattern:
+   - The amount is stored in a local variable.
+   - `balances[msg.sender]` is set to 0 before the call.
+   - Any re-entrant call to `withdraw()` now sees a zero balance. The `require(amount > 0)` check makes it revert.
+   - The cross-function path through the fallback is also safe. A re-entrant deposit only adds new funds on top of an already-zeroed balance.
+
+2. **Unchecked low-level call.** The return value of `call.value()` was ignored. If the transfer failed, the balance was still wiped and the user lost their funds. Wrapping the call in `require(...)` makes a failed transfer revert the whole transaction, which restores the balance.
+
+**Alternative:** you could use `msg.sender.transfer(amount);` instead of the low-level call. It forwards only a 2300 gas stipend and reverts automatically on failure. However, it can break for recipients whose fallback needs more gas. The CEI pattern with a checked `call` above is the more robust fix.

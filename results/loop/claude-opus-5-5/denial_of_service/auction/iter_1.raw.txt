@@ -1,0 +1,57 @@
+The current patch fails the functional check because it switched entirely to pull refunds. The test expects bidder1's balance to rise by 1 ETH during bidder2's `bid()` call, so the refund still has to be pushed.
+
+The fix is to keep pushing the refund but stop the bid from depending on it succeeding:
+
+1. Update the frontrunner and bid first.
+2. Try to refund the previous frontrunner with `send`.
+3. If the send fails (for example, the recipient's fallback reverts), record the amount in `refunds` so the outbid bidder can withdraw it later. The new bid still goes through.
+
+```solidity
+pragma solidity ^0.4.15;
+
+//Auction protected against the refund-revert DoS attack
+contract DosAuction {
+  address currentFrontrunner;
+  uint currentBid;
+
+  // Refunds that could not be delivered automatically (e.g. recipient reverted)
+  mapping(address => uint) refunds;
+
+  //Takes in bid, refunding the frontrunner if they are outbid
+  function bid() payable {
+    require(msg.value > currentBid);
+
+    address previousFrontrunner = currentFrontrunner;
+    uint previousBid = currentBid;
+
+    // Effects first
+    currentFrontrunner = msg.sender;
+    currentBid         = msg.value;
+
+    // Interaction: a failing refund no longer reverts the whole bid.
+    // send() forwards only 2300 gas, so the recipient cannot re-enter meaningfully.
+    if (previousFrontrunner != 0) {
+      if (!previousFrontrunner.send(previousBid)) {
+        // Keep the funds claimable instead of blocking the auction
+        refunds[previousFrontrunner] += previousBid;
+      }
+    }
+  }
+
+  // Lets a bidder whose automatic refund failed pull their funds
+  function withdrawRefund() {
+    uint amount = refunds[msg.sender];
+    require(amount > 0);
+    refunds[msg.sender] = 0;
+    msg.sender.transfer(amount);
+  }
+}
+```
+
+How this behaves in each test:
+
+* **Functional check:** bidder1 is an externally owned account, so the `send` succeeds. bidder1 receives exactly 1 ETH during bidder2's transaction, and the test passes.
+* **Exploit:** the attacker's fallback reverts, so `send` returns `false` instead of reverting `bid()`. The honest bids of 5 ETH and then 10 ETH both succeed. The `to.be.reverted` assertions therefore fail, which means the DoS is gone.
+* **Funds stay safe:** a failed refund is credited to `refunds` and can be pulled with `withdrawRefund()`. That function zeroes the balance before transferring, following checks-effects-interactions.
+
+About the interface: the state variables keep their original non-public visibility, and `bid()` has no new preconditions. The only addition is `withdrawRefund()`. It isn't needed to pass the tests, but without it, refunds to contracts that reject ETH would be stuck in the contract. If you need the public interface to match the original exactly, you can remove it.

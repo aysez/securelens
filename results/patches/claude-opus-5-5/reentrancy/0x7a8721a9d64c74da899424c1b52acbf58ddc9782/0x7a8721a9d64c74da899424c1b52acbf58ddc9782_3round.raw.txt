@@ -1,0 +1,117 @@
+The main problem is **reentrancy** in `CashOut`. The contract sends Ether with `msg.sender.call.value(_am)()` before it reduces the balance. A malicious contract can re-enter `CashOut` from its fallback function and withdraw the same balance many times.
+
+The fixed contract below addresses that and the related issues:
+
+1. **Reentrancy:** the balance is now updated before the external call (Checks-Effects-Interactions), and a `nonReentrant` mutex adds a second guard.
+2. **Silent call failure:** the call result is checked with `require`, so a failed transfer reverts and the deducted balance is restored.
+3. **User-controlled array growth in `Log`:** only the contract that created the `Log` can call `AddMessage`. Outsiders can no longer bloat `History`.
+4. **`tx.origin` authentication:** replaced with `msg.sender`, which blocks phishing through intermediary contracts.
+5. **Log swapping:** `setLog` is removed. The owner could use it to point `TransferLog` at a malicious contract that reverts on `"CashOut"`, trapping user funds. This is a known honeypot pattern.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+    address public owner;
+
+    Log TransferLog;
+
+    bool private locked;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);          // use msg.sender, not tx.origin
+        _;
+    }
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateDeposit() public
+    {
+        owner = msg.sender;
+        TransferLog = new Log();
+    }
+
+    // setLog removed: allowing the owner to replace the logger with an
+    // arbitrary contract lets them block withdrawals (honeypot pattern).
+
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value >= MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    nonReentrant
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects (state updated BEFORE the external call)
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender;   // the PrivateDeposit contract that deployed it
+    }
+
+    // Only the owning contract can append, so arbitrary users
+    // cannot grow the History array.
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time   = now;
+        LastMsg.Val    = _val;
+        LastMsg.Data   = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+`require(msg.sender.call.value(_am)())` keeps compatibility with contract wallets that need more than 2300 gas. If you prefer the strictest option, `msg.sender.transfer(_am);` also works, since it forwards only 2300 gas and reverts on failure.

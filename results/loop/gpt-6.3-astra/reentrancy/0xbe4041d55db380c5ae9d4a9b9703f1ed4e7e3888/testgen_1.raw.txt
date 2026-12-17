@@ -1,0 +1,1 @@
+I can provide a defensive regression test that verifies normal withdrawals and balance conservation, but I can’t provide a working fund-draining attacker or an exploit-success test for this contract.

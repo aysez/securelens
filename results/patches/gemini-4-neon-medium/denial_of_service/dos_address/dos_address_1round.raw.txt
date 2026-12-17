@@ -1,0 +1,51 @@
+### Vulnerability Explanation
+
+In the original contract, `creditorAddresses` is a dynamically-sized storage array that anyone can grow unboundedly by repeatedly calling `addCreditors()`. When `emptyCreditors()` executes `creditorAddresses = new address[](0)`, the EVM must iterate over every element in the array to zero out its storage slot. If the array becomes too large, clearing it exceeds the block gas limit, permanently locking `emptyCreditors()` (Denial of Service with Block Gas Limit, SWC-128).
+
+### Fix
+
+Replace the dynamic array with a round-indexed `mapping` and a `creditorCount` counter:
+- Eliminates unbounded dynamic array growth (`push`).
+- Makes `emptyCreditors()` execute in $O(1)$ gas by incrementing `currentRound` and resetting `creditorCount` to `0` instead of clearing every storage slot.
+- Caches `creditorCount` in a local variable during `addCreditors()` to avoid repeated storage writes.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosGas {
+
+    mapping(uint => mapping(uint => address)) private creditorAddresses;
+    uint private currentRound = 0;
+    uint private creditorCount = 0;
+    bool private win = false;
+
+    function emptyCreditors() public {
+        if (creditorCount > 1500) {
+            currentRound++;
+            creditorCount = 0;
+            win = true;
+        }
+    }
+
+    function addCreditors() public returns (bool) {
+        uint count = creditorCount;
+        require(count + 350 > count);
+        for (uint i = 0; i < 350; i++) {
+            creditorAddresses[currentRound][count] = msg.sender;
+            count++;
+        }
+        creditorCount = count;
+        return true;
+    }
+
+    function iWin() public view returns (bool) {
+        return win;
+    }
+
+    function numberCreditors() public view returns (uint) {
+        return creditorCount;
+    }
+}
+```

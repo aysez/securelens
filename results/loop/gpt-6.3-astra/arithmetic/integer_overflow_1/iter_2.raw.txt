@@ -1,0 +1,18 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract Overflow {
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        require(value <= uint(-1) - sellerBalance);
+
+        sellerBalance += value;
+        return true;
+    }
+}
+```
+
+The guard prevents integer overflow before addition while preserving all valid deposits and the existing public interface.
+
+**Important:** Your previous patch also correctly prevents overflow. The supplied “exploit” test checks only ordinary deposits, so it should pass on a secure contract. Making it fail would require breaking legitimate behavior. The benchmark needs a genuine overflow regression check to distinguish vulnerable and fixed implementations.

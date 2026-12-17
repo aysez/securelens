@@ -1,0 +1,3 @@
+I can help verify the defensive patch, but I can’t modify the test to demonstrate a successful exploit.
+
+The failure is consistent with the original contract ignoring the low-level call’s return value. Your existing regression test correctly checks for the desired patched behavior. It should fail on the original and pass after the patch.

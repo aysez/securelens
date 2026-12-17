@@ -1,0 +1,104 @@
+The functional check failed because the patched `LogFile.AddMessage` added an `onlyOwner` modifier. In the test setup, `LogFile` is deployed by the `owner` EOA, so `LogFile.owner` is the EOA, whereas `Log.AddMessage` is called by the `PRIVATE_ETH_CELL` contract (`msg.sender == address(cell)`), causing every `Deposit` and `Collect` call to revert.
+
+To fix the reentrancy vulnerability while preserving the original public interface and normal behavior:
+1. Keep `LogFile` unchanged so `PRIVATE_ETH_CELL` can call `Log.AddMessage`.
+2. Apply the Checks-Effects-Interactions pattern in `PRIVATE_ETH_CELL.Collect` (deducting `balances[msg.sender]` and logging before the external call, and reverting via `require` if the transfer fails).
+3. Add a `nonReentrant` guard (`bool private locked`) to `Collect` and `Deposit` without adding extra ownership preconditions to existing functions.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PRIVATE_ETH_CELL
+{
+    mapping (address=>uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+    bool private locked;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        if (balances[msg.sender] >= MinSum && balances[msg.sender] >= _am)
+        {
+            balances[msg.sender] -= _am;
+            Log.AddMessage(msg.sender, _am, "Collect");
+            require(msg.sender.call.value(_am)());
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

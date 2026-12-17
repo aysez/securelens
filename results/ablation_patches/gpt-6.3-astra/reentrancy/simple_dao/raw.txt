@@ -1,0 +1,27 @@
+```solidity
+pragma solidity ^0.4.2;
+
+contract SimpleDAO {
+    mapping(address => uint) public credit;
+
+    function donate(address to) public payable {
+        credit[to] += msg.value;
+    }
+
+    function withdraw(uint amount) public {
+        if (credit[msg.sender] >= amount) {
+            credit[msg.sender] -= amount;
+
+            if (!msg.sender.call.value(amount)()) {
+                throw;
+            }
+        }
+    }
+
+    function queryCredit(address to) public returns (uint) {
+        return credit[to];
+    }
+}
+```
+
+The contract prevents reentrancy-based double withdrawals by deducting credit before transferring Ether. A failed transfer reverts the deduction. The original public interface and insufficient-credit behavior are preserved, with no additional preconditions.

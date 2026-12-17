@@ -1,0 +1,42 @@
+{
+  "contract": "name_registrar",
+  "model": "gpt-6.3-astra",
+  "tests_from": null,
+  "llm_calls": 5,
+  "test_tries": 2,
+  "iterations": 3,
+  "refusals": 0,
+  "tests_valid": true,
+  "history": [
+    {
+      "iter": 0,
+      "status": "ran",
+      "func_ok": true,
+      "exploit_ok": true,
+      "llm_pass": false
+    },
+    {
+      "iter": 1,
+      "status": "ran",
+      "func_ok": true,
+      "exploit_ok": true,
+      "llm_pass": false
+    },
+    {
+      "iter": 2,
+      "status": "ran",
+      "func_ok": true,
+      "exploit_ok": true,
+      "llm_pass": false
+    },
+    {
+      "iter": 3,
+      "status": "ran",
+      "func_ok": true,
+      "exploit_ok": true,
+      "llm_pass": false
+    }
+  ],
+  "llm_pass_final": false,
+  "seconds": 56.0
+}

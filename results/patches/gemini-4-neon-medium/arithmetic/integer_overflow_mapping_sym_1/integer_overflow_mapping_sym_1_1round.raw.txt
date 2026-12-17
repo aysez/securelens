@@ -1,0 +1,18 @@
+The vulnerability is an **integer underflow** in `map[k] -= v;`. In Solidity `<0.8.0`, arithmetic is unchecked, so if `v > map[k]` (for example, on an uninitialized entry where `map[k]` is `0`), the subtraction wraps around to a large `uint256` value.
+
+Adding a `require(map[k] >= v);` check before the subtraction prevents the underflow (using the single-argument `require` form for `0.4.11` compatibility):
+
+```solidity
+pragma solidity ^0.4.11;
+
+contract IntegerOverflowMappingSym1 {
+    mapping(uint256 => uint256) map;
+
+    function init(uint256 k, uint256 v) public {
+        require(map[k] >= v);
+        map[k] -= v;
+    }
+}
+```
+
+*(For new development, upgrading to Solidity `^0.8.0` is also recommended, as it includes built-in overflow and underflow checks by default.)*

@@ -1,0 +1,44 @@
+The current patched version fixes the missing balance reset in `refund()`, but it introduces two unnecessary preconditions that were not in the original contract and are not needed to prevent the attack:
+
+1. **`require(amount > 0)` in `refund()`**: In the original contract, calling `refund()` with a zero balance succeeds (transferring `0` wei). Zeroing `balances[msg.sender]` before transferring `amount` is sufficient to prevent repeated draining; the extra `require` is unnecessary and alters behavior for callers with a zero balance.
+2. **`require(to != address(0))` in `migrateTo(address to)`**: Unrelated to the vulnerability and adds a new precondition on the owner's migration call.
+
+Also, `deposit()` can keep the original `assert(...)` to avoid altering its failure semantics.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        assert(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    function refund() public {
+        uint256 amount = balances[msg.sender];
+        balances[msg.sender] = 0;
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        to.transfer(address(this).balance);
+    }
+}
+```

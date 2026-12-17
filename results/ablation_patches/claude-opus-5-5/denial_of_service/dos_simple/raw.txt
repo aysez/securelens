@@ -1,0 +1,53 @@
+## Review of the patch
+
+The vulnerability (SWC-128, DoS with block gas limit) is in the reset branch. `listAddresses = new address[](0)` makes the EVM zero every stored slot, so its cost grows with the array length (up to 1750 entries). The loop above it is a fixed 350 iterations, so its cost is bounded.
+
+The current patch fixes this correctly:
+
+- **Constant-cost reset:** a separate `numElements` counter tracks the logical length, so resetting is a single `SSTORE` (O(1)).
+- **Bounded growth:** the array only grows when `numElements == listAddresses.length`. Old slots are reused after a reset, so storage never exceeds 1750 entries and each call does at most 350 writes.
+- **Behaviour preserved:** `ifillArray()` returns `true` while the logical length is below 1500 (adding 350 entries). Otherwise it resets the logical length to 0 and returns `false`, exactly as before.
+- **No new preconditions on `ifillArray()`.** The `require` in `getElement` is only a bounds check on a read-only helper, so it does not affect honest callers.
+
+The two view helpers (`getLength`, `getElement`) are read-only additions. They don't change `ifillArray()` and are needed to observe the logical length, since `listAddresses.length` no longer reflects it. I kept them and tidied up the code.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosOneFunc {
+
+    address[] listAddresses;
+    uint256 numElements = 0;
+
+    function ifillArray() public returns (bool) {
+        if (numElements < 1500) {
+            // Fixed, bounded amount of work per call (350 writes).
+            for (uint256 i = 0; i < 350; i++) {
+                if (numElements == listAddresses.length) {
+                    // Grow the physical array only when no reusable slot exists.
+                    listAddresses.length += 1;
+                }
+                listAddresses[numElements] = msg.sender;
+                numElements++;
+            }
+            return true;
+        } else {
+            // O(1) logical reset: no unbounded storage clearing,
+            // so this branch can never exceed the block gas limit.
+            numElements = 0;
+            return false;
+        }
+    }
+
+    function getLength() public view returns (uint256) {
+        return numElements;
+    }
+
+    function getElement(uint256 index) public view returns (address) {
+        require(index < numElements);
+        return listAddresses[index];
+    }
+}
+```

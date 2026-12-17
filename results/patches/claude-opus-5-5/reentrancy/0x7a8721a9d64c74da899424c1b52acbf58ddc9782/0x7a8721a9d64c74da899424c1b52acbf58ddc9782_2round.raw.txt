@@ -1,0 +1,112 @@
+# Fixed `PrivateDeposit` contract
+
+The contract had two vulnerabilities:
+
+1. **Reentrancy in `CashOut`.** The contract sent Ether with `msg.sender.call.value(_am)()` and only reduced the balance afterwards. A malicious contract could re-enter `CashOut` from its fallback function and withdraw the same balance many times.
+2. **Unrestricted `Log.AddMessage`.** Anyone could call `AddMessage` and grow the `History` array without limit.
+
+There was also a related weakness: `onlyOwner` checked `tx.origin`, which can be exploited through phishing. Combined with `setLog`, the owner could also swap in a malicious log contract that blocks withdrawals (a known honeypot pattern).
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+    address public owner;
+
+    Log TransferLog;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);          // use msg.sender, not tx.origin
+        _;
+    }
+
+    function PrivateDeposit() public
+    {
+        owner = msg.sender;
+        TransferLog = new Log();               // this contract is the Log's owner
+    }
+
+    // setLog removed: swapping the log for an arbitrary contract could be used
+    // to block withdrawals (honeypot) or to re-enter this contract.
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value >= MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction: transfer forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender;                    // the PrivateDeposit contract
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner                                  // only the bank can append entries
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What changed
+
+| Issue | Fix |
+|---|---|
+| Reentrancy in `CashOut` | Follows Checks-Effects-Interactions: the balance is reduced **before** sending Ether. The send uses `transfer`, which forwards only 2300 gas and reverts on failure. |
+| Cross-function reentrancy through `balances` | State is consistent before any external call, so re-entering `Deposit` or `CashOut` gains nothing. |
+| Anyone could grow `History` | `AddMessage` is now `onlyOwner`, and the owner is the `PrivateDeposit` contract that deployed the log. New entries are only created by real deposits (at least 1 ether each) and withdrawals. |
+| `tx.origin` authentication | Replaced with `msg.sender`. |
+| `setLog` honeypot/reentrancy vector | Removed, so the log cannot be replaced with a malicious contract. |
+| Silent failure | `if` checks were replaced with `require`, so invalid calls revert instead of silently doing nothing. |
+
+If you need to keep using `call.value` instead of `transfer` (for example, to support contract wallets that need more than 2300 gas), keep the balance update before the call. Then add `require(msg.sender.call.value(_am)());` and ideally a reentrancy guard (mutex).

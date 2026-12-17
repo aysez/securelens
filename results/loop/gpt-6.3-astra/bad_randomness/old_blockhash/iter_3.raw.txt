@@ -1,0 +1,51 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract PredictTheBlockHashChallenge {
+
+    struct Guess {
+        uint256 blockNumber;
+        bytes32 prediction;
+    }
+
+    mapping(address => Guess) private guesses;
+
+    constructor() public payable {
+        require(msg.value == 1 ether);
+    }
+
+    function lockInGuess(bytes32 hash) public payable {
+        require(guesses[msg.sender].blockNumber == 0);
+        require(msg.value == 1 ether);
+
+        guesses[msg.sender] = Guess(block.number + 1, hash);
+    }
+
+    function settle() public {
+        Guess memory userGuess = guesses[msg.sender];
+
+        require(userGuess.blockNumber != 0);
+        require(block.number > userGuess.blockNumber);
+
+        delete guesses[msg.sender];
+
+        // Expired guesses cannot receive a payout.
+        if (block.number - userGuess.blockNumber > 256) {
+            return;
+        }
+
+        bytes32 answer = blockhash(userGuess.blockNumber);
+
+        // An unavailable block hash must never produce a winning guess.
+        if (answer != bytes32(0) && userGuess.prediction == answer) {
+            msg.sender.transfer(2 ether);
+        }
+    }
+}
+```
+
+The contract preserves the original public interface, stake requirements, settlement timing, and payout amount. It also permits zero-valued predictions without allowing an unavailable block hash to trigger a payout.
+
+**Test discrepancy:** The supplied test file contains no exploit test. Its second test verifies that premature settlement reverts, which is correct behavior and should pass. The existing patch already prevents the described expired-block-hash vulnerability.
+
+Both supplied tests should pass with this contract. An exploit test that asserts successful payment from an expired block hash should fail. I cannot verify the reported exploit result from the supplied tests alone.

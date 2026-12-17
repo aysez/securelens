@@ -1,0 +1,127 @@
+Two problems need fixing:
+
+1. **Reentrancy in `Collect`.** The balance is subtracted only *after* `msg.sender.call.value(_am)()` runs. A malicious contract can re-enter `Collect` (or `Put`) from its fallback and withdraw repeatedly before its balance changes. The fix applies Checks-Effects-Interactions: update state before the external call, roll back if the call fails, and add a reentrancy guard for defense in depth. It also uses `transfer`-style failure handling with `require`.
+2. **Unbounded array growth in `Log`.** Anyone can call `AddMessage` and push entries into `History` without limit. The fix restricts logging to an authorized owner contract (the bank), so outside users can no longer grow the array.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract U_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 2 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            // Effects before interaction
+            acc.balance -= _am;
+
+            // Interaction
+            if (msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // Revert state change if transfer failed
+                acc.balance += _am;
+            }
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public bank;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Owner sets the bank contract allowed to write logs
+    function setBank(address _bank) public {
+        require(msg.sender == owner);
+        require(bank == address(0));
+        bank = _bank;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        require(msg.sender == bank);
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Summary of changes:**
+- `Collect` now deducts `acc.balance` **before** the external call, and restores it if the call fails.
+- A `nonReentrant` modifier on `Put` and `Collect` blocks both single-function and cross-function reentrancy through the `Acc` mapping.
+- `Collect` is no longer `payable`, since it never needs to receive ether.
+- `var` is replaced with explicit `Holder storage`, and the constructor uses the `constructor` keyword.
+- `Log.AddMessage` accepts calls only from the authorized `bank` address, so arbitrary users can't grow `History`.
+
+**Deployment order:** deploy `Log`, then deploy `U_BANK` with the `Log` address, then call `Log.setBank(<U_BANK address>)`.

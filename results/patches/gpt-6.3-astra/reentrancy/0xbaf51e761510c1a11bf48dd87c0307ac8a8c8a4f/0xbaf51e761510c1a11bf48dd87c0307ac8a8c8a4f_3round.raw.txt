@@ -1,0 +1,103 @@
+The fixed contract below addresses both reported vulnerabilities while retaining compatibility with Solidity `^0.4.19`.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping(address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked = false;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function ETH_VAULT(address _log)
+        public
+    {
+        require(_log != address(0));
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(msg.value > MinDeposit);
+
+        // Prevent arithmetic overflow.
+        uint newBalance = balances[msg.sender] + msg.value;
+        require(newBalance >= balances[msg.sender]);
+
+        balances[msg.sender] = newBalance;
+
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+        public
+        nonReentrant
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state before external calls.
+        balances[msg.sender] -= _am;
+
+        // Interactions: revert if the transfer fails.
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+contract Log
+{
+    // Replace the dynamic storage array with an event.
+    event Message(
+        address indexed Sender,
+        string Data,
+        uint Val,
+        uint Time
+    );
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        Message(_adr, _data, _val, now);
+    }
+}
+```
+
+### Vulnerabilities fixed
+
+| Vulnerability | Fix |
+|---|---|
+| Reentrancy | Deduct the balance before transferring Ether using the Checks-Effects-Interactions pattern. |
+| Cross-function reentrancy | Apply the shared `nonReentrant` modifier to both `Deposit()` and `CashOut()`. |
+| User-controlled array growth | Replace `History.push(LastMsg)` with event-based logging. |
+| Failed Ether transfer | Use `require()` to revert the transaction and restore the balance automatically. |
+| Integer overflow | Validate balance addition explicitly. |
+| Uncredited deposits | Reject insufficient deposits and route fallback payments through `Deposit()`. |
+
+**Compatibility note:** The `History` array is replaced with blockchain event logs, so consumers must retrieve transaction history through events. The original minimum deposit condition (`> 1 ether`) is preserved.
+
+The contract has not been compiled or tested, as requested.

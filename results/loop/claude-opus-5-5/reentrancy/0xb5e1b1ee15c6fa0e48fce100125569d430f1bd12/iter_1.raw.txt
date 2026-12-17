@@ -1,0 +1,107 @@
+# Fixed `Private_Bank` contract: reentrancy removed, original interface restored
+
+## Why the previous patch failed the functional check
+
+The previous patch changed the public interface:
+
+1. **The constructor parameter was removed.** It changed `Private_Bank(address _log)` to `Private_Bank()`. The test calls `Bank.deploy(logAddress)`, so ethers v6 read the address as an "overrides" object. That produced the `invalid overrides parameter` error.
+2. **`onlyOwner` was added to `Log.AddMessage`.** The test deploys `Log` separately, from the deployer EOA. That makes the EOA the owner, not the bank. Every `AddMessage` call from the bank would then revert, so both `Deposit` and `CashOut` would fail.
+3. **The deposit condition changed** from `if (msg.value > MinDeposit)` to `require(msg.value >= MinDeposit)`. This is a behaviour change that the task did not ask for.
+
+The "exploit" test also only "failed" because deployment threw an error, not because the fix worked.
+
+## What this fix does
+
+It leaves the interface and behaviour unchanged and removes only the reentrancy. `CashOut` now follows **Checks-Effects-Interactions**:
+
+- The balance is decremented *before* the external call.
+- A reentrant `CashOut(amount)` from the attacker's fallback then sees a balance of `0`, so it does nothing.
+- The attacker can only withdraw its own 2 ETH. `drained > stake` is false, so the exploit fails.
+- If the transfer fails, the whole transaction reverts, so the balance deduction is rolled back.
+
+I kept the low-level `call` rather than switching to `transfer`. That way, honest users that are contracts and need more than 2300 gas in their fallback can still withdraw.
+
+```solidity
+/*
+ * @source: etherscan.io 
+ * @author: -
+ * @vulnerable_at_lines: 40
+ */
+
+pragma solidity ^0.4.19;
+
+contract Private_Bank
+{
+    mapping (address => uint) public balances;
+    
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+    
+    function Private_Bank(address _log)
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    payable
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects first: update state BEFORE the external call (CEI pattern),
+            // so any re-entrant CashOut sees the already-reduced balance.
+            balances[msg.sender]-=_am;
+            TransferLog.AddMessage(msg.sender,_am,"CashOut");
+
+            // Interaction last; revert everything (incl. the deduction) on failure.
+            require(msg.sender.call.value(_am)());
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Expected test results
+
+- **Functional check:** the user deposits 2 ETH and the balance is recorded. `CashOut(2 ETH)` then sets the balance to 0 and sends the ETH back. The bank's balance ends at 0, so the test passes.
+- **Exploit:** the attacker deposits 2 ETH and calls `CashOut(2 ETH)`, which sets its balance to 0 before sending. Its re-entrant `CashOut(2 ETH)` hits `2 ETH <= 0`, which is false, so nothing happens. The attacker ends with exactly 2 ETH and the bank keeps the honest user's 5 ETH. Both assertions fail, so the exploit is blocked.

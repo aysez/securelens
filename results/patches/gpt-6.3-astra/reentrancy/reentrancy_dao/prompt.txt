@@ -1,0 +1,33 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+mapping (address => uint) credit;
+uint balance;
+
+function withdrawAll() public {
+uint oCredit = credit[msg.sender];
+if (oCredit > 0) {
+balance -= oCredit;
+
+bool callResult = msg.sender.call.value(oCredit)();
+require (callResult);
+credit[msg.sender] = 0;
+}
+}
+
+function deposit() public payable {
+credit[msg.sender] += msg.value;
+balance += msg.value;
+}
+}"
+Errors:
+- Reentrancy in ReentrancyDAO.withdrawAll() (shared/reentrancy/reentrancy_dao.sol#13-22):
+	External calls:
+	- callResult = msg.sender.call.value(oCredit)() (shared/reentrancy/reentrancy_dao.sol#18)
+	State variables written after the call(s):
+	- credit[msg.sender] = 0 (shared/reentrancy/reentrancy_dao.sol#20)
+	ReentrancyDAO.credit (shared/reentrancy/reentrancy_dao.sol#10) can be used in cross function reentrancies:
+	- ReentrancyDAO.deposit() (shared/reentrancy/reentrancy_dao.sol#24-27)
+	- ReentrancyDAO.withdrawAll() (shared/reentrancy/reentrancy_dao.sol#13-22)
+

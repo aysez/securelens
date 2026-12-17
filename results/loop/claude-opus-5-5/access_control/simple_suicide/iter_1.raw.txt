@@ -1,0 +1,29 @@
+The previous build failed because a stray markdown fence (```` ``` ````) was written into the `.sol` file at line 21. The logic was fine. Below is the clean contract with nothing after the final closing brace.
+
+```solidity
+pragma solidity ^0.4.22;
+
+contract SimpleSuicide {
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function sudicideAnyone() public onlyOwner {
+        selfdestruct(owner);
+    }
+
+}
+```
+
+**What this does:**
+- **Compile fix:** The file now contains only Solidity, so the parser error goes away. The pragma `^0.4.22` works with the attacker contract's `^0.4.24` compiler and allows the `constructor` keyword. This also avoids the deprecation warning for the old-style constructor.
+- **Vulnerability removed:** `sudicideAnyone()` is restricted to the deployer (`owner`). When `SimpleSuicideAttacker` calls it, `msg.sender` is the attacker contract, so the `require` reverts. The victim keeps its code, and the "exploit" test fails as intended.
+- **Normal behaviour kept:** Deployment takes no parameters, the contract's code stays on-chain, and the function name and signature are unchanged. The "functional check" test passes, and the owner can still self-destruct the contract. Funds go to `owner`, not to an arbitrary caller.

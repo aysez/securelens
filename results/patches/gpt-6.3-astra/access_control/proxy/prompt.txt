@@ -1,0 +1,21 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.24;
+
+contract Proxy {
+
+address owner;
+
+constructor() public {
+owner = msg.sender;
+}
+
+function forward(address callee, bytes _data) public {
+
+require(callee.delegatecall(_data)); 
+}
+
+}"
+Errors:
+- Proxy.forward(address,bytes) (shared/access_control/proxy.sol#17-20) uses delegatecall to a input-controlled function id
+	- require(bool)(callee.delegatecall(_data)) (shared/access_control/proxy.sol#19)
+

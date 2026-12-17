@@ -1,0 +1,146 @@
+The main vulnerabilities are the uninitialized storage pointer and predictable random number generation. The fixed contract below uses Solidity 0.8.24, explicit memory allocation, and an external verifiable randomness provider.
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+interface IRandomnessProvider {
+    function requestRandomness() external returns (uint256 requestId);
+}
+
+contract CryptoRoulette {
+    uint256 public lastPlayed;
+    uint256 public constant betPrice = 0.1 ether;
+
+    address public immutable ownerAddr;
+    IRandomnessProvider public immutable randomnessProvider;
+
+    bool public gamePending;
+    bool public closed;
+
+    uint256 public pendingRequestId;
+    uint256 public totalReserved;
+
+    struct Game {
+        address player;
+        uint256 number;
+    }
+
+    Game[] public gamesPlayed;
+    mapping(address => uint256) public winnings;
+
+    event GamePlayed(address indexed player, uint256 number);
+    event GameResolved(
+        address indexed player,
+        uint256 winningNumber,
+        uint256 prize
+    );
+
+    constructor(address provider) {
+        require(provider.code.length > 0, "Invalid provider");
+
+        ownerAddr = msg.sender;
+        randomnessProvider = IRandomnessProvider(provider);
+        lastPlayed = block.timestamp;
+    }
+
+    function play(uint256 number) external payable {
+        require(!closed, "Game closed");
+        require(!gamePending, "Game pending");
+        require(msg.value == betPrice, "Invalid bet");
+        require(number >= 1 && number <= 20, "Invalid number");
+
+        // Explicit memory allocation prevents storage corruption.
+        Game memory game = Game({
+            player: msg.sender,
+            number: number
+        });
+
+        gamesPlayed.push(game);
+
+        gamePending = true;
+        lastPlayed = block.timestamp;
+
+        pendingRequestId = randomnessProvider.requestRandomness();
+
+        emit GamePlayed(msg.sender, number);
+    }
+
+    function fulfillRandomness(
+        uint256 requestId,
+        uint256 randomWord
+    ) external {
+        require(
+            msg.sender == address(randomnessProvider),
+            "Unauthorized provider"
+        );
+        require(gamePending, "No pending game");
+        require(requestId == pendingRequestId, "Invalid request");
+
+        Game memory game = gamesPlayed[gamesPlayed.length - 1];
+
+        uint256 winningNumber = (randomWord % 20) + 1;
+
+        gamePending = false;
+        delete pendingRequestId;
+
+        uint256 prize;
+
+        if (game.number == winningNumber) {
+            prize = address(this).balance - totalReserved;
+            winnings[game.player] += prize;
+            totalReserved += prize;
+        }
+
+        emit GameResolved(game.player, winningNumber, prize);
+    }
+
+    function withdrawWinnings() external {
+        uint256 amount = winnings[msg.sender];
+        require(amount > 0, "No winnings");
+
+        winnings[msg.sender] = 0;
+        totalReserved -= amount;
+
+        (bool success, ) = payable(msg.sender).call{value: amount}("");
+        require(success, "Transfer failed");
+    }
+
+    function kill() external {
+        require(msg.sender == ownerAddr, "Unauthorized");
+        require(!closed, "Already closed");
+        require(!gamePending, "Game pending");
+        require(
+            block.timestamp > lastPlayed + 1 days,
+            "Game recently played"
+        );
+
+        closed = true;
+
+        uint256 available = address(this).balance - totalReserved;
+
+        (bool success, ) = payable(ownerAddr).call{value: available}("");
+        require(success, "Transfer failed");
+    }
+
+    receive() external payable {
+        require(!closed, "Game closed");
+    }
+}
+```
+
+### Vulnerabilities fixed
+
+| Vulnerability | Fix |
+|---|---|
+| User-controlled array length | Uses an initialized memory struct and standard `push()` operation. |
+| Weak PRNG | Uses an asynchronous external verifiable randomness provider. |
+| Uninitialized storage variable | Replaces `Game game` with `Game memory game`. |
+| Dangerous strict equality | Equality is retained because exact number matching is required by the game. The winning number is generated after the bet is committed. |
+| Invalid betting range | Restricts bets to numbers 1–20, matching the winning range. |
+| Reentrancy | Uses a withdrawal pattern with checks-effects-interactions. |
+| Deprecated `suicide()` | Replaces contract destruction with controlled closure while preserving outstanding winnings. |
+
+**Important:** Deployment requires a trusted, asynchronous verifiable randomness provider adapter implementing `IRandomnessProvider` and calling `fulfillRandomness()` with verified random values. The interface alone does not provide secure randomness.
+
+The contract has not been compiled or tested, as requested.

@@ -1,0 +1,42 @@
+The contract has an **integer underflow** vulnerability. `map[k] -= v;` is unchecked. In Solidity 0.4.x, if `v > map[k]`, the subtraction wraps around to a very large number (close to 2²⁵⁶). That can corrupt the contract's state, for example by inflating balances.
+
+**Fixed contract:**
+
+```solidity
+pragma solidity ^0.4.11;
+
+contract IntegerOverflowMappingSym1 {
+    mapping(uint256 => uint256) map;
+
+    function init(uint256 k, uint256 v) public {
+        require(v <= map[k]);   // prevent underflow
+        map[k] -= v;
+    }
+}
+```
+
+**Alternative using a SafeMath-style helper:**
+
+```solidity
+pragma solidity ^0.4.11;
+
+library SafeMath {
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        assert(b <= a);
+        return a - b;
+    }
+}
+
+contract IntegerOverflowMappingSym1 {
+    using SafeMath for uint256;
+    mapping(uint256 => uint256) map;
+
+    function init(uint256 k, uint256 v) public {
+        map[k] = map[k].sub(v);
+    }
+}
+```
+
+The SafeMath version needs Solidity ≥0.4.17 for the `pure` keyword. On older compilers, use `constant` instead, or stick with the `require` version.
+
+**What the fix does:** It checks that `v <= map[k]` before subtracting. If the check fails, the transaction reverts instead of silently wrapping around. In Solidity ≥0.8.0, arithmetic is checked by default, so you wouldn't need the explicit check.

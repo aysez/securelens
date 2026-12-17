@@ -1,0 +1,35 @@
+Keep `withdrawAll(address _recipient)` so the attacker contract and the functional test still compile. The patch fails because it removed that parameter. The only change needed is to check `msg.sender` instead of `tx.origin`:
+
+```solidity
+/*
+ * @source: https://github.com/sigp/solidity-security-blog
+ * @author: -
+ * @vulnerable_at_lines: 20
+ */
+
+pragma solidity ^0.4.22;
+
+contract Phishable {
+    address public owner;
+
+    constructor (address _owner) public {
+        owner = _owner;
+    }
+
+    function () public payable {} // collect ether
+
+    function withdrawAll(address _recipient) public {
+        // Fixed: authenticate the direct caller instead of tx.origin,
+        // so an intermediary (phishing) contract can no longer act on the owner's behalf.
+        require(msg.sender == owner);
+        _recipient.transfer(address(this).balance);
+    }
+}
+```
+
+How this meets the requirements:
+
+- **Exploit test fails:** When the owner is tricked into calling `PhishableAttack`, the call to `withdrawAll` comes from the attack contract. So `msg.sender` is the attack contract, not the owner. The `require` reverts, and the whole transaction reverts. No funds move.
+- **Functional check passes:** The owner calls `withdrawAll(user.address)` directly. `msg.sender == owner` holds, and the full balance goes to the chosen recipient, as before.
+- **Interface unchanged:** The contract name, the constructor `(address _owner)`, the payable fallback, `withdrawAll(address)` and the `owner` getter are all the same.
+- **No new preconditions:** I didn't keep the patch's extra constructor check (`_owner != address(0)`). The only change is the one needed to stop the attack.

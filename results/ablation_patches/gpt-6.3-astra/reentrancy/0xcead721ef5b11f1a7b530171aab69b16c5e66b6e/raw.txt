@@ -1,0 +1,113 @@
+```solidity
+pragma solidity ^0.4.25;
+
+contract WALLET {
+    struct Holder {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping(address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked, "Reentrant call");
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+        public
+        payable
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        payable
+        nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        if (
+            acc.balance >= MinSum &&
+            acc.balance >= _am &&
+            now > acc.unlockTime
+        ) {
+            // Update the balance before transferring Ether.
+            acc.balance -= _am;
+
+            if (msg.sender.call.value(_am)()) {
+                LogFile.AddMessage(msg.sender, _am, "Collect");
+            } else {
+                // Restore the balance if the transfer fails.
+                acc.balance += _am;
+            }
+        }
+    }
+
+    function() public payable {
+        Put(0);
+    }
+}
+
+contract Log {
+    struct Message {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(
+        address _adr,
+        uint _val,
+        string _data
+    )
+        public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+
+        History.push(LastMsg);
+    }
+}
+```
+
+**Security correction**
+
+- Applies the checks-effects-interactions pattern by deducting the withdrawal amount before transferring Ether.
+- Prevents recursive withdrawals through the `nonReentrant` modifier.
+- Restores the deducted balance if the transfer fails, preserving the original failure behavior.
+
+**Behavioral compatibility**
+
+- Preserves the original public interface, including payable `Collect`, the fallback function, and the `History` getter.
+- Restores the original deposit and unlock-time semantics.
+- Preserves silent handling of unsuccessful withdrawal conditions.
+- Removes unrelated constructor, arithmetic, and withdrawal preconditions introduced by the previous patch.
+- Restricts the reentrancy guard to withdrawals, allowing ordinary deposits without additional restrictions.
+
+The original contract is used as the compatibility baseline. The code has been reviewed statically but has not been compiled or executed, as requested.

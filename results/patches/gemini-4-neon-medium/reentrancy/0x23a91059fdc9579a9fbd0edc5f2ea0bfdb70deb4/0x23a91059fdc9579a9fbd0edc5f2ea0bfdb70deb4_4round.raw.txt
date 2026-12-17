@@ -1,0 +1,68 @@
+Here is the fixed Solidity contract addressing both vulnerabilities:
+
+1. **Reentrancy in `PrivateBank.CashOut`**: Applied the **Checks-Effects-Interactions** pattern by deducting `balances[msg.sender]` before sending Ether, and replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)` (which reverts on failure and limits gas to 2300).
+2. **User-controlled array length in `Log`**: Replaced the dynamic `Message[] public History` array and `History.push(LastMsg)` with a `mapping (uint => Message) public History` and a `HistoryCount` counter, preserving the same `History(uint)` getter interface without resizing a storage array.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function PrivateBank(address _log) public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        if (msg.value >= MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        require(_am <= balances[msg.sender]);
+
+        // Effects before interactions (Checks-Effects-Interactions)
+        balances[msg.sender] -= _am;
+
+        msg.sender.transfer(_am);
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    mapping (uint => Message) public History;
+    uint public HistoryCount;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        History[HistoryCount] = Message(_adr, _data, _val, now);
+        HistoryCount++;
+    }
+}
+```

@@ -1,0 +1,50 @@
+The bug is that `withdraw` makes the external call before it updates `balances`. A malicious contract can re-enter `withdraw` from its fallback function and drain funds while its balance still reads as unchanged. The underflow `balances[msg.sender] -= _amount` makes this worse because it wraps around in Solidity 0.4.x.
+
+**Fix:** Use the Checks-Effects-Interactions pattern, so the balance is updated before the external call. Add a reentrancy guard for defense in depth, use SafeMath-style checks against overflow and underflow, and revert if the call fails.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+    mapping(address => uint) public balances;
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function donate(address _to) public payable {
+        // Overflow check (Solidity 0.4.x has no built-in checked math)
+        require(balances[_to] + msg.value >= balances[_to]);
+        balances[_to] += msg.value;
+    }
+
+    function balanceOf(address _who) public view returns (uint balance) {
+        return balances[_who];
+    }
+
+    function withdraw(uint _amount) public nonReentrant {
+        // Checks
+        require(balances[msg.sender] >= _amount);
+
+        // Effects (update state BEFORE the external call)
+        balances[msg.sender] -= _amount;
+
+        // Interactions
+        msg.sender.transfer(_amount);
+    }
+
+    function() public payable {}
+}
+```
+
+**Summary of changes:**
+1. **State updated before the external call:** `balances[msg.sender] -= _amount` now runs before any Ether is sent, so a re-entrant call sees the reduced balance.
+2. **`nonReentrant` mutex:** This blocks reentrancy into `withdraw` while a call is in progress.
+3. **`transfer` instead of `call.value()()`:** `transfer` forwards only a 2300-gas stipend and reverts automatically on failure. If you need to support recipients whose fallback uses more gas, use `require(msg.sender.call.value(_amount)());` instead. That is still safe here because of the ordering and the guard.
+4. **`require` replaces the silent `if`:** Invalid withdrawals now revert instead of quietly doing nothing.
+5. **Overflow check in `donate`:** This prevents balance wraparound.

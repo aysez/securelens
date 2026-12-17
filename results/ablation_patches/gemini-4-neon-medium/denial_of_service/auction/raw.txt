@@ -1,0 +1,52 @@
+### Review of the Current Patched Version
+
+The current patch removes the Denial-of-Service vulnerability by replacing the synchronous `require(currentFrontrunner.send(currentBid))` with a pull-payment `refunds` mapping. However, it **breaks normal behavior for honest users**:
+
+- In the original contract, when an honest bidder is outbid in `bid()`, they receive their refund automatically in the same transaction.
+- In the current patched version, outbid users no longer receive automatic refunds during `bid()` and must instead call a newly introduced `withdraw()` function. Any existing caller or test expecting automatic refunds when outbid will see the previous frontrunner's balance unchanged.
+
+### Fix
+
+Attempt to refund the previous frontrunner directly via `send()` (after updating `currentFrontrunner` and `currentBid` following the checks-effects-interactions pattern), and **only fall back to recording the amount in `refunds` if `send()` returns `false`**:
+
+- **Honest users (EOAs and contracts accepting ETH):** `send()` succeeds, so they are refunded automatically during `bid()` exactly as before.
+- **Malicious frontrunners (reverting or out-of-gas fallback):** `send()` returns `false` without reverting `bid()`, so the new bid still succeeds and the owed ETH is stored in `refunds` for later withdrawal via `withdraw()`.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.15;
+
+//Auction fixed against DoS attack
+contract DosAuction {
+    address currentFrontrunner;
+    uint currentBid;
+    mapping(address => uint) refunds;
+
+    //Takes in bid, refunding the frontrunner if they are outbid
+    function bid() public payable {
+        require(msg.value > currentBid);
+
+        address previousFrontrunner = currentFrontrunner;
+        uint previousBid = currentBid;
+
+        currentFrontrunner = msg.sender;
+        currentBid         = msg.value;
+
+        if (previousFrontrunner != 0) {
+            if (!previousFrontrunner.send(previousBid)) {
+                refunds[previousFrontrunner] += previousBid;
+            }
+        }
+    }
+
+    //Fallback withdrawal for frontrunners whose automatic refund failed
+    function withdraw() public {
+        uint refund = refunds[msg.sender];
+        require(refund > 0);
+
+        refunds[msg.sender] = 0;
+        require(msg.sender.call.value(refund)());
+    }
+}
+```

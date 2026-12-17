@@ -1,0 +1,71 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    // Allow the contract to be funded so rewards can be paid out
+    function () public payable {}
+
+    // Only the caller can withdraw their own rewards
+    function withdrawReward() public nonReentrant {
+        _withdrawReward(msg.sender);
+    }
+
+    function getFirstWithdrawalBonus() public nonReentrant {
+        // Checks
+        require(!claimedBonus[msg.sender]);
+
+        // Effects: update all state BEFORE any external call
+        claimedBonus[msg.sender] = true;
+        rewardsForA[msg.sender] += 100;
+
+        // Interactions
+        _withdrawReward(msg.sender);
+    }
+
+    function _withdrawReward(address recipient) private {
+        uint amountToWithdraw = rewardsForA[recipient];
+        require(amountToWithdraw > 0);
+
+        // Effects before interaction
+        rewardsForA[recipient] = 0;
+
+        // Interaction last
+        require(recipient.call.value(amountToWithdraw)());
+    }
+}
+```
+
+# What Was Fixed
+
+1. **Reentrancy in `getFirstWithdrawalBonus` (main bug)**
+   - The original code set `claimedBonus[recipient] = true` only *after* `withdrawReward` made its external call.
+   - A malicious recipient's fallback function could call `getFirstWithdrawalBonus` again while `claimedBonus` was still `false`. Each re-entry added another 100 and paid it out, which could drain the contract.
+   - **Fix:** the code now follows Checks-Effects-Interactions. `claimedBonus` is set to `true` before any external call. A `nonReentrant` mutex is added as defense in depth.
+
+2. **Sends ETH to an arbitrary user**
+   - Anyone could call `withdrawReward(victim)` or `getFirstWithdrawalBonus(anyAddress)` on behalf of any address. That gave attackers control over when the transfer happened and who received it.
+   - **Fix:** the public functions now act only on `msg.sender`. The payout logic is moved into a `private` helper `_withdrawReward`, so it can't be called externally with an arbitrary address.
+
+3. **Compile issue with 0.4.24**
+   - In Solidity 0.4.x, `address.call.value(...)()` returns a single `bool`, not a tuple. The `(bool success, ) = ...` syntax only works from 0.5.0 onward.
+   - **Fix:** the call is now `require(recipient.call.value(amount)());`.
+
+4. **Minor hardening**
+   - `require(amountToWithdraw > 0)` prevents useless zero-value external calls.
+   - A payable fallback was added so the contract can actually hold the ETH it pays out.

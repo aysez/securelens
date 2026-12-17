@@ -1,0 +1,41 @@
+**Vulnerability:** `balances[msg.sender] - _value >= 0` is always true for unsigned integers, so the check does nothing. If `_value` is larger than the sender's balance, the subtraction underflows and wraps around to a huge number. An attacker with a balance of 0 can then transfer any amount and end up with nearly `2^256` tokens. The recipient's balance can also overflow.
+
+**Fixed contract:**
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Token {
+
+    mapping(address => uint) balances;
+    uint public totalSupply;
+
+    function Token(uint _initialSupply) public {
+        balances[msg.sender] = totalSupply = _initialSupply;
+    }
+
+    function transfer(address _to, uint _value) public returns (bool) {
+        require(_to != address(0));
+        // Ensure the sender has enough balance (prevents underflow)
+        require(balances[msg.sender] >= _value);
+        // Ensure the recipient's balance does not overflow
+        require(balances[_to] + _value >= balances[_to]);
+
+        balances[msg.sender] -= _value;
+        balances[_to] += _value;
+        return true;
+    }
+
+    function balanceOf(address _owner) public constant returns (uint balance) {
+        return balances[_owner];
+    }
+}
+```
+
+**Changes:**
+1. I replaced the tautological check with `require(balances[msg.sender] >= _value)`, which compares the values before any subtraction happens, so underflow can't occur.
+2. I added an overflow check on the recipient's balance.
+3. I added a check that rejects transfers to the zero address. This is optional but a good practice.
+4. I made the constructor's visibility explicit (`public`).
+
+You could also use OpenZeppelin's `SafeMath` library (`balances[msg.sender] = balances[msg.sender].sub(_value);`) for the same protection. In Solidity 0.8 and later, overflow and underflow checks are built in.

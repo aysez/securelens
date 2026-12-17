@@ -1,0 +1,136 @@
+Here's the fixed contract. It uses checks-effects-interactions, a reentrancy guard, and access control on the log.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract U_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 2 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        _put(_unlockTime);
+    }
+
+    function _put(uint _unlockTime) internal
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        require(acc.balance >= msg.value); // overflow check
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime);
+
+        // Effects before interaction
+        acc.balance -= _am;
+
+        // Interaction
+        msg.sender.transfer(_am);
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    nonReentrant
+    {
+        _put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public bank;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Set once, by the deployer, after the bank is deployed
+    function setBank(address _bank) public {
+        require(msg.sender == owner);
+        require(bank == address(0));
+        bank = _bank;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        require(msg.sender == bank); // only the bank can append to History
+
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Changes made:**
+
+1. **Reentrancy in `Collect`**
+   - The balance is now reduced *before* any ether is sent.
+   - `msg.sender.call.value(_am)()` is replaced with `msg.sender.transfer(_am)`. This forwards only 2300 gas and reverts on failure, so the balance can't be deducted without the transfer happening.
+   - A `nonReentrant` guard on `Put`, `Collect` and the fallback blocks cross-function reentrancy through the `Acc` mapping.
+   - `Collect` no longer accepts ether, since it shouldn't take deposits.
+   - Failed checks now use `require` instead of silently doing nothing.
+
+2. **User-controlled array growth in `Log`**
+   - `AddMessage` was public, so anyone could push entries to `History`.
+   - Now only the registered `bank` can call it. The owner sets `bank` once with `setBank`.
+   - Deploy order: deploy `Log`, deploy `U_BANK(logAddress)`, then call `Log.setBank(bankAddress)`.
+
+3. **Smaller fixes**
+   - The deprecated `var` is replaced with `Holder storage`.
+   - The constructor uses the `constructor` keyword.
+   - An overflow check is added on deposits.
+   - The fallback calls the internal `_put` so the reentrancy guard doesn't block it.

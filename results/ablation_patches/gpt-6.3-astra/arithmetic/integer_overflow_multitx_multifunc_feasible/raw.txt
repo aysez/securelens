@@ -1,0 +1,28 @@
+The current patch correctly prevents integer underflow while preserving the original public interface and valid behavior. No additional changes are necessary.
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxMultiFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function init() public {
+        initialized = 1;
+    }
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            return;
+        }
+
+        require(input <= count, "Integer underflow");
+        count -= input;
+    }
+}
+```
+
+- **Underflow prevented:** Subtraction reverts when `input > count`.
+- **Normal behavior preserved:** Calls before initialization remain no-ops, and valid subtractions still succeed, including subtraction down to zero.
+- **Public interface unchanged:** All original functions and the `count` getter remain available.
+- **Minimal restriction:** The only added precondition prevents arithmetic underflow.

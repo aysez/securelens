@@ -1,0 +1,59 @@
+Here is the fixed Solidity contract addressing both the reentrancy vulnerability in `ETH_VAULT.CashOut` and the user-controlled array length issue in `Log`:
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function ETH_VAULT(address _log)
+    public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value > MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        require(_am <= balances[msg.sender]);
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    event MessageAdded(address indexed Sender, string Data, uint Val, uint Time);
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        MessageAdded(_adr, _data, _val, now);
+    }
+}
+```
+
+### Summary of Fixes
+1. **Reentrancy in `ETH_VAULT.CashOut`**:
+   - Applied the **Checks-Effects-Interactions** pattern by deducting `balances[msg.sender] -= _am` before any external calls.
+   - Replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)` (which forwards only 2300 gas and reverts automatically on failure).
+   - Removed the unnecessary `payable` modifier from `CashOut` and used `require` in `Deposit` so deposits below `MinDeposit` revert instead of silently keeping the ETH.
+2. **User-controlled array length in `Log`**:
+   - Replaced the unbounded storage array `History` and `History.push(LastMsg)` with an event (`MessageAdded`), eliminating user-controlled array growth while preserving the `AddMessage` interface.

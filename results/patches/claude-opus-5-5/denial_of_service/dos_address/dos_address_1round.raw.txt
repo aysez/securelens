@@ -1,0 +1,70 @@
+The array `creditorAddresses` grows without limit, and anyone can add to it by calling `addCreditors()`. That causes two problems:
+
+1. **Gas DoS:** Once the array is large, any operation that touches all of it (clearing it, iterating over it, or copying it) can exceed the block gas limit. The contract then gets stuck.
+2. **Griefing:** Anyone can inflate the storage cheaply, and no one can trigger the "win" reset without paying for that growth.
+
+**The fix:**
+- Store creditors in a `mapping` with an explicit counter instead of a dynamic array. Resetting then takes O(1) gas: bump an epoch and zero the counter.
+- Cap how many entries can be added per call and in total. Storage can then never grow beyond a bounded size.
+- Never set the array length from a user-controlled value.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosGas {
+
+    // Bounded limits to prevent unbounded storage growth
+    uint256 public constant MAX_CREDITORS = 1500;
+    uint256 public constant BATCH_SIZE = 350;
+
+    // Mapping-based storage: resetting is O(1), no array resizing needed
+    mapping(uint256 => mapping(uint256 => address)) private creditorAddresses;
+    uint256 private epoch;
+    uint256 private creditorCount;
+
+    bool win = false;
+
+    function emptyCreditors() public {
+        if (creditorCount >= MAX_CREDITORS) {
+            // O(1) reset: move to a fresh epoch instead of reallocating/clearing an array
+            epoch++;
+            creditorCount = 0;
+            win = true;
+        }
+    }
+
+    function addCreditors() public returns (bool) {
+        require(creditorCount < MAX_CREDITORS, "Creditor limit reached");
+
+        uint256 toAdd = BATCH_SIZE;
+        if (creditorCount + toAdd > MAX_CREDITORS) {
+            toAdd = MAX_CREDITORS - creditorCount;
+        }
+
+        for (uint256 i = 0; i < toAdd; i++) {
+            creditorAddresses[epoch][creditorCount] = msg.sender;
+            creditorCount++;
+        }
+        return true;
+    }
+
+    function getCreditor(uint256 index) public view returns (address) {
+        require(index < creditorCount, "Index out of bounds");
+        return creditorAddresses[epoch][index];
+    }
+
+    function iWin() public view returns (bool) {
+        return win;
+    }
+
+    function numberCreditors() public view returns (uint256) {
+        return creditorCount;
+    }
+}
+```
+
+**Key changes:**
+- **No dynamic array:** No `push`, and no length set from user input, so the flagged pattern is gone.
+- **Hard cap (`MAX_CREDITORS`):** Total storage stays bounded. Each call also adds at most `BATCH_SIZE` entries, so per-call gas is bounded too.
+- **O(1) reset:** `emptyCreditors()` increments `epoch` and resets the counter. Old entries become unreachable, and no expensive deletion loop or reallocation is needed.
+- **`getCreditor(index)`:** Bounds-checked read access that replaces direct array indexing.

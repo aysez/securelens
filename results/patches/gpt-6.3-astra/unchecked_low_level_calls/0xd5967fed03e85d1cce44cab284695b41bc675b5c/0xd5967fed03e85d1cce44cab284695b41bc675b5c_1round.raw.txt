@@ -1,0 +1,26 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract demo {
+    function transfer(
+        address from,
+        address caddress,
+        address[] _tos,
+        uint v
+    ) public returns (bool) {
+        require(_tos.length > 0);
+
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+
+        for (uint i = 0; i < _tos.length; i++) {
+            require(caddress.call(id, from, _tos[i], v));
+        }
+
+        return true;
+    }
+}
+```
+
+**Fix:** Wrapping the low-level call in `require()` ensures that a failed call reverts the entire transaction, resolving the reported unchecked low-level call vulnerability.
+
+**Note:** This checks EVM call success only. It does not detect an ERC-20 token returning `false` without reverting.

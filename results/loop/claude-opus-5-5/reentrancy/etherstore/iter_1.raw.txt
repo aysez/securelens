@@ -1,0 +1,38 @@
+The compile error was not caused by the fix itself. The previous answer's explanation text, including an unclosed code fence, got pasted into the `.sol` file after the contract, and the parser rejected it at line 36. Below is only the contract source, which you can paste in as is.
+
+```solidity
+pragma solidity ^0.4.10;
+
+contract EtherStore {
+
+    uint256 public withdrawalLimit = 1 ether;
+    mapping(address => uint256) public lastWithdrawTime;
+    mapping(address => uint256) public balances;
+
+    function depositFunds() public payable {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdrawFunds(uint256 _weiToWithdraw) public {
+        require(balances[msg.sender] >= _weiToWithdraw);
+        // limit the withdrawal
+        require(_weiToWithdraw <= withdrawalLimit);
+        // limit the time allowed to withdraw
+        require(now >= lastWithdrawTime[msg.sender] + 1 weeks);
+
+        // Effects: update state before the external call
+        balances[msg.sender] -= _weiToWithdraw;
+        lastWithdrawTime[msg.sender] = now;
+
+        // Interaction: send ETH last; transfer forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_weiToWithdraw);
+    }
+}
+```
+
+How this meets both tests:
+
+* **Exploit test fails.** Both state variables are updated before any ETH is sent. If the attacker's fallback re-enters `withdrawFunds`, the balance check and the one-week check now fail. `transfer` also forwards only 2300 gas, which is not enough for the nested call. Either way the attacker's `attack()` transaction reverts, so the store cannot be drained.
+* **Functional check passes.** An honest user (an EOA) can deposit and then withdraw up to 1 ether with no new conditions. Their balance returns to 0, and they receive the exact amount minus gas costs.
+
+The interface is unchanged. I left out the `nonReentrant` mutex because it would add a precondition to `depositFunds` and is not needed to stop this attack.

@@ -1,0 +1,75 @@
+### Review of the Current Patched Version
+
+1. **`msg.sender.transfer(_am)` in `CashOut` can break honest contract callers:** `transfer` forwards only 2,300 gas, whereas the original `msg.sender.call.value(_am)()` forwards available gas. Honest smart-contract users whose fallback function uses more than 2,300 gas (e.g., logging or updating state) would fail to withdraw. Updating state before the external call (Checks-Effects-Interactions) prevents reentrancy without restricting gas.
+2. **Unnecessary interface changes in `Log`:** Changing `Message[] public History` to `mapping (uint => Message) public History` and adding `uint public HistoryCount` alters `Log`'s public interface and behavior without being needed to fix the vulnerability.
+3. **Unnecessary precondition in `Deposit`:** Adding `require(balances[msg.sender] + msg.value >= balances[msg.sender])` is not needed to fix the reentrancy vulnerability.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function PrivateBank(address _lib)
+    public
+    {
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        if (msg.value >= MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        if (_am <= balances[msg.sender])
+        {
+            balances[msg.sender] -= _am;
+            TransferLog.AddMessage(msg.sender, _am, "CashOut");
+            require(msg.sender.call.value(_am)());
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

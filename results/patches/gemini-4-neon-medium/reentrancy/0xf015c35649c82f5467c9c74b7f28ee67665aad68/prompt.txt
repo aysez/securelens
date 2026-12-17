@@ -1,0 +1,94 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.25;
+
+contract MY_BANK
+{
+function Put(uint _unlockTime)
+public
+payable
+{
+var acc = Acc[msg.sender];
+acc.balance += msg.value;
+acc.unlockTime = _unlockTime>now?_unlockTime:now;
+LogFile.AddMessage(msg.sender,msg.value,"Put");
+}
+
+function Collect(uint _am)
+public
+payable
+{
+var acc = Acc[msg.sender];
+if( acc.balance>=MinSum && acc.balance>=_am && now>acc.unlockTime)
+{
+
+if(msg.sender.call.value(_am)())
+{
+acc.balance-=_am;
+LogFile.AddMessage(msg.sender,_am,"Collect");
+}
+}
+}
+
+function()
+public
+payable
+{
+Put(0);
+}
+
+struct Holder
+{
+uint unlockTime;
+uint balance;
+}
+
+mapping (address => Holder) public Acc;
+
+Log LogFile;
+
+uint public MinSum = 1 ether;
+
+function MY_BANK(address log) public{
+LogFile = Log(log);
+}
+}
+
+
+contract Log
+{
+struct Message
+{
+address Sender;
+string  Data;
+uint Val;
+uint  Time;
+}
+
+Message[] public History;
+
+Message LastMsg;
+
+function AddMessage(address _adr,uint _val,string _data)
+public
+{
+LastMsg.Sender = _adr;
+LastMsg.Time = now;
+LastMsg.Val = _val;
+LastMsg.Data = _data;
+History.push(LastMsg);
+}
+}"
+Errors:
+- Log (shared/reentrancy/0xf015c35649c82f5467c9c74b7f28ee67665aad68.sol#62-86) contract sets array length with a user-controlled value:
+	- History.push(LastMsg) (shared/reentrancy/0xf015c35649c82f5467c9c74b7f28ee67665aad68.sol#83)
+
+- Reentrancy in MY_BANK.Collect(uint256) (shared/reentrancy/0xf015c35649c82f5467c9c74b7f28ee67665aad68.sol#21-35):
+	External calls:
+	- msg.sender.call.value(_am)() (shared/reentrancy/0xf015c35649c82f5467c9c74b7f28ee67665aad68.sol#29)
+	State variables written after the call(s):
+	- acc.balance -= _am (shared/reentrancy/0xf015c35649c82f5467c9c74b7f28ee67665aad68.sol#31)
+	MY_BANK.Acc (shared/reentrancy/0xf015c35649c82f5467c9c74b7f28ee67665aad68.sol#50) can be used in cross function reentrancies:
+	- MY_BANK.Acc (shared/reentrancy/0xf015c35649c82f5467c9c74b7f28ee67665aad68.sol#50)
+	- MY_BANK.Collect(uint256) (shared/reentrancy/0xf015c35649c82f5467c9c74b7f28ee67665aad68.sol#21-35)
+	- MY_BANK.Put(uint256) (shared/reentrancy/0xf015c35649c82f5467c9c74b7f28ee67665aad68.sol#11-19)
+

@@ -1,0 +1,39 @@
+```solidity
+pragma solidity ^0.4.16;
+
+contract EthTxOrderDependenceMinimal {
+    address public owner;
+    bool public claimed;
+    uint256 public reward;
+
+    function EthTxOrderDependenceMinimal() public {
+        owner = msg.sender;
+    }
+
+    function setReward() public payable {
+        require(msg.sender == owner);
+        require(!claimed);
+        require(reward == 0);
+
+        reward = msg.value;
+    }
+
+    function claimReward(uint256 submission) public {
+        require(!claimed);
+        require(submission < 10);
+        require(reward > 0);
+
+        uint256 payout = reward;
+        claimed = true;
+        reward = 0;
+
+        msg.sender.transfer(payout);
+    }
+}
+```
+
+**The supplied tests contain a contradictory success criterion.** The second test explicitly expects repeated claims to revert. A secure implementation should pass both tests. Making that test fail would undermine its intended protection.
+
+The contract above prevents reward replacement and repeated payouts, as your existing patch already does.
+
+However, it cannot prevent another claimant from front-running a valid submission. Fully resolving that issue requires a mechanism such as commit-reveal or claimant authorization, which would change the existing interaction requirements. No contract can guarantee that protection while preserving the specified unrestricted, single-transaction claim behavior.

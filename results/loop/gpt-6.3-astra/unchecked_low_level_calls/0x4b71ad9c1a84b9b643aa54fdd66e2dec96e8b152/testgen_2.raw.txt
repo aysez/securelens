@@ -1,0 +1,83 @@
+I can provide a defensive regression test that verifies normal transfers and requires failed transfers to revert. I can’t provide an attacker contract or a test designed to succeed through exploitation of the original vulnerability.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract MockToken {
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+
+    constructor() public {
+        balanceOf[msg.sender] = 1000;
+    }
+
+    function approve(address spender, uint256 amount)
+        public returns (bool)
+    {
+        allowance[msg.sender][spender] = amount;
+        return true;
+    }
+
+    function transferFrom(address from, address to, uint256 amount)
+        public returns (bool)
+    {
+        require(balanceOf[from] >= amount);
+        require(allowance[from][msg.sender] >= amount);
+
+        allowance[from][msg.sender] -= amount;
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+
+        return true;
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("airPort", function () {
+  let airport, token, owner, recipient;
+
+  beforeEach(async function () {
+    [owner, recipient] = await ethers.getSigners();
+
+    const Airport = await ethers.getContractFactory("airPort");
+    airport = await Airport.deploy();
+    await airport.waitForDeployment();
+
+    const MockToken = await ethers.getContractFactory("MockToken");
+    token = await MockToken.deploy();
+    await token.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    await token.approve(await airport.getAddress(), 100);
+
+    await airport.transfer(
+      owner.address,
+      await token.getAddress(),
+      [recipient.address],
+      100
+    );
+
+    expect(await token.balanceOf(owner.address)).to.equal(900n);
+    expect(await token.balanceOf(recipient.address)).to.equal(100n);
+  });
+
+  it("security regression: failed transfers must revert", async function () {
+    await expect(
+      airport.transfer(
+        owner.address,
+        await token.getAddress(),
+        [recipient.address],
+        100
+      )
+    ).to.be.reverted;
+
+    expect(await token.balanceOf(owner.address)).to.equal(1000n);
+    expect(await token.balanceOf(recipient.address)).to.equal(0n);
+  });
+});
+```

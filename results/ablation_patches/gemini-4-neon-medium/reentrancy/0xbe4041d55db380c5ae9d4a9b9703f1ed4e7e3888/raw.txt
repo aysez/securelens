@@ -1,0 +1,115 @@
+### Review of the Current Patched Version
+
+1. **`msg.sender.transfer(_am)` breaks honest contract callers and changes failure behavior**: `transfer` forwards only 2300 gas, which causes withdrawals to fail for honest smart-contract users (e.g., multisig wallets or contracts whose fallback function emits events or updates state). Using `msg.sender.call.value(_am)()` after updating `acc.balance` (Checks-Effects-Interactions) together with a private reentrancy lock stops reentrancy without imposing the 2300-gas limit, and restoring `acc.balance` in the `else` branch preserves the original non-reverting behavior on a failed send.
+2. **Unnecessary interface/behavior change in `Log`**: Replacing `Message[] public History` with `mapping (uint => Message) public History` and adding `HistoryLength` alters the public interface and out-of-bounds access semantics of `Log`. The original `Log` contract had no vulnerability and should be kept unchanged.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract MONEY_BOX
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    uint public MinSum;
+
+    Log LogFile;
+
+    bool intitalized;
+
+    bool private locked;
+
+    function SetMinSum(uint _val)
+    public
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        require(!intitalized);
+        LogFile = Log(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Put(uint _lockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        if (now + _lockTime > acc.unlockTime) {
+            acc.unlockTime = now + _lockTime;
+        }
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    {
+        require(!locked);
+        locked = true;
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            acc.balance -= _am;
+            if (msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                acc.balance += _am;
+            }
+        }
+        locked = false;
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

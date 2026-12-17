@@ -1,0 +1,25 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.22;
+
+contract Phishable {
+address public owner;
+
+constructor (address _owner) {
+owner = _owner;
+}
+
+function () public payable {} 
+
+function withdrawAll(address _recipient) public {
+
+require(tx.origin == owner);
+_recipient.transfer(this.balance);
+}
+}"
+Errors:
+- Phishable.withdrawAll(address) (shared/access_control/phishable.sol#18-22) sends eth to arbitrary user
+	Dangerous calls:
+	- _recipient.transfer(this.balance) (shared/access_control/phishable.sol#21)
+
+- Phishable.withdrawAll(address) (shared/access_control/phishable.sol#18-22) uses tx.origin for authorization: require(bool)(tx.origin == owner) (shared/access_control/phishable.sol#20)
+

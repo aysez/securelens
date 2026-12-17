@@ -1,0 +1,11 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.25;
+
+contract TimedCrowdsale {
+
+function isSaleFinished() view public returns (bool) {
+
+return block.timestamp >= 1546300800;
+}
+}"
+Errors:

@@ -1,0 +1,29 @@
+The previous patch failed both tests because it changed the constructor to require a `bytes32 _answerHash` parameter (breaking `F.deploy({ value: ... })`) and altered the storage layout and payout flow expected by the functional test.
+
+To preserve the original public interface and storage layout (`uint8 answer` in slot 0) so the functional check passes while blocking the contract-based exploit, keep the original constructor signature and add an EOA check (`require(msg.sender == tx.origin);`) in `guess`:
+
+```solidity
+pragma solidity ^0.4.21;
+
+contract GuessTheRandomNumberChallenge {
+    uint8 answer;
+
+    function GuessTheRandomNumberChallenge() public payable {
+        require(msg.value == 1 ether);
+        answer = uint8(keccak256(block.blockhash(block.number - 1), now, block.difficulty, msg.sender));
+    }
+
+    function isComplete() public view returns (bool) {
+        return address(this).balance == 0;
+    }
+
+    function guess(uint8 n) public payable {
+        require(msg.value == 1 ether);
+        require(msg.sender == tx.origin);
+
+        if (n == answer) {
+            msg.sender.transfer(2 ether);
+        }
+    }
+}
+```

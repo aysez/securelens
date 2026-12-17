@@ -1,0 +1,100 @@
+### Issues in the Current Patched Version
+
+1. **Broken `Log.AddMessage` access control**: Adding `onlyAuthorized` to `Log.AddMessage` causes `WALLET.Put` and `WALLET.Collect` to revert for honest users because `WALLET` is not automatically authorized on `Log` upon deployment.
+2. **Public interface change in `Collect`**: Removing `payable` from `Collect` changes its ABI (`stateMutability`).
+3. **Unnecessary preconditions & gas limit restriction**:
+   - `require(log != address(0))` in the constructor adds an unneeded precondition.
+   - Replacing `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)` enforces a 2300-gas stipend, which can break honest contract recipients; with Checks-Effects-Interactions and a reentrancy guard, `call.value(_am)()` is safe.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract WALLET
+{
+    bool private locked;
+
+    modifier noReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    noReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    noReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            acc.balance -= _am;
+            require(msg.sender.call.value(_am)());
+            LogFile.AddMessage(msg.sender, _am, "Collect");
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

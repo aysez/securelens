@@ -1,0 +1,42 @@
+### Review of the Current Patched Version
+
+The current patch fixes the primary `UNCHECKED_LL_CALLS` issue by wrapping `caddress.call(...)` in `require(...)`, which causes `transfer` to revert if the low-level call itself reverts or runs out of gas.
+
+However, one gap remains: in Solidity `0.4.24`, `caddress.call(...)` only returns whether the EVM `CALL` succeeded without reverting—it does **not** inspect the ABI-encoded `bool` returned by ERC-20 `transferFrom`. If `caddress` is an ERC-20 token whose `transferFrom` signals failure by returning `false` instead of reverting, `caddress.call(...)` still returns `true` and the failure goes undetected.
+
+To fix this without breaking non-standard ERC-20 tokens that return no data (e.g., USDT-style tokens) or changing the contract's interface/preconditions, we also check `returndatasize()` after the call:
+- `0` bytes returned: accepted (supports non-standard tokens with no return value).
+- `32` bytes returned: decoded and required to be non-zero (`true`).
+- Any other return data length: rejected.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract airPort {
+    function transfer(address from, address caddress, address[] _tos, uint v) public returns (bool) {
+        require(_tos.length > 0);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        for (uint i = 0; i < _tos.length; i++) {
+            require(caddress.call(id, from, _tos[i], v));
+            bool retVal = true;
+            assembly {
+                switch returndatasize()
+                case 0 {
+                    retVal := 1
+                }
+                case 32 {
+                    returndatacopy(0, 0, 32)
+                    retVal := iszero(iszero(mload(0)))
+                }
+                default {
+                    retVal := 0
+                }
+            }
+            require(retVal);
+        }
+        return true;
+    }
+}
+```

@@ -1,0 +1,86 @@
+I can provide a functional test and a defensive regression test, but I can’t supply an attacker contract or a test designed to demonstrate successful exploitation. The regression test below should fail on the original contract and pass once failed calls are properly handled.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract MockToken {
+    mapping(address => uint256) public balanceOf;
+    bool public transfersEnabled = true;
+
+    function mint(address account, uint256 amount) public {
+        balanceOf[account] += amount;
+    }
+
+    function setTransfersEnabled(bool enabled) public {
+        transfersEnabled = enabled;
+    }
+
+    function transferFrom(
+        address from,
+        address to,
+        uint256 amount
+    ) public returns (bool) {
+        require(transfersEnabled);
+        require(balanceOf[from] >= amount);
+
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("airDrop", function () {
+  let airDrop, token, owner, alice, bob;
+
+  beforeEach(async function () {
+    [owner, alice, bob] = await ethers.getSigners();
+
+    const AirDrop = await ethers.getContractFactory("airDrop");
+    airDrop = await AirDrop.deploy();
+    await airDrop.waitForDeployment();
+
+    const MockToken = await ethers.getContractFactory("MockToken");
+    token = await MockToken.deploy();
+    await token.waitForDeployment();
+
+    await (await token.mint(owner.address, 1000)).wait();
+  });
+
+  it("functional check", async function () {
+    await (await airDrop.transfer(
+      owner.address,
+      await token.getAddress(),
+      [alice.address, bob.address],
+      10,
+      1
+    )).wait();
+
+    expect(await token.balanceOf(owner.address)).to.equal(800n);
+    expect(await token.balanceOf(alice.address)).to.equal(100n);
+    expect(await token.balanceOf(bob.address)).to.equal(100n);
+  });
+
+  it("security regression: rejects failed token transfers", async function () {
+    await (await token.setTransfersEnabled(false)).wait();
+
+    await expect(
+      airDrop.transfer(
+        owner.address,
+        await token.getAddress(),
+        [alice.address, bob.address],
+        10,
+        1
+      )
+    ).to.be.reverted;
+
+    expect(await token.balanceOf(owner.address)).to.equal(1000n);
+    expect(await token.balanceOf(alice.address)).to.equal(0n);
+    expect(await token.balanceOf(bob.address)).to.equal(0n);
+  });
+});
+```

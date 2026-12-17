@@ -1,0 +1,170 @@
+The fixed contract addresses both reported vulnerabilities while retaining Solidity `^0.4.19` compatibility.
+
+- **Reentrancy:** Updates the balance before transferring Ether and adds a reentrancy guard to both `Put` and `Collect`.
+- **Uncontrolled array growth:** Replaces the dynamically growing `History` array with Solidity events.
+- **Access control:** Restricts initialization and configuration to the contract owner.
+- **Arithmetic safety:** Adds overflow checks for deposits and lock times.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract MONEY_BOX
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping(address => Holder) public Acc;
+
+    uint public MinSum;
+
+    Log LogFile;
+
+    address public owner;
+    bool public initialized;
+    bool private locked;
+
+    function MONEY_BOX() public
+    {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function SetMinSum(uint _val)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        require(_log != address(0));
+
+        LogFile = Log(_log);
+    }
+
+    function Initialized()
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        require(address(LogFile) != address(0));
+
+        initialized = true;
+    }
+
+    function Put(uint _lockTime)
+        public
+        payable
+        nonReentrant
+    {
+        require(initialized);
+
+        Holder storage acc = Acc[msg.sender];
+
+        // Prevent arithmetic overflow.
+        require(acc.balance + msg.value >= acc.balance);
+        require(now + _lockTime >= now);
+
+        acc.balance += msg.value;
+
+        uint newUnlockTime = now + _lockTime;
+
+        if (newUnlockTime > acc.unlockTime)
+        {
+            acc.unlockTime = newUnlockTime;
+        }
+
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        nonReentrant
+    {
+        require(initialized);
+
+        Holder storage acc = Acc[msg.sender];
+
+        // Checks
+        require(_am > 0);
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects
+        // Update the balance before making external calls.
+        acc.balance -= _am;
+
+        // Interactions
+        // Revert the transaction if the transfer fails.
+        require(msg.sender.call.value(_am)());
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+        public
+        payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    // Events eliminate uncontrolled storage array growth.
+    event MessageLogged(
+        address indexed Sender,
+        string Data,
+        uint Val,
+        uint Time
+    );
+
+    function AddMessage(
+        address _adr,
+        uint _val,
+        string _data
+    )
+        public
+    {
+        MessageLogged(_adr, _data, _val, now);
+    }
+}
+```
+
+### Vulnerability fixes
+
+| Vulnerability | Fix |
+|---|---|
+| Reentrancy in `Collect()` | Checks-Effects-Interactions pattern |
+| Cross-function reentrancy | Shared `nonReentrant` modifier |
+| User-controlled array growth | Replaced `History.push()` with event logging |
+| Unauthorized initialization | Added `onlyOwner` modifier |
+| Integer overflow | Explicit arithmetic checks |
+| Failed Ether transfer | `require()` automatically reverts state changes |
+
+**Deployment order:** Deploy `Log`, deploy `MONEY_BOX`, call `SetMinSum()`, call `SetLogFile()` with the deployed logger address, and finally call `Initialized()`.
+
+**Note:** Transaction history is now accessible through blockchain event logs instead of the `History` array. The contract has not been compiled or tested, in accordance with your instruction not to run commands.

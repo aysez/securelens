@@ -1,0 +1,99 @@
+### Fixes Applied
+
+1. **Reentrancy in `ACCURAL_DEPOSIT.Collect`**
+   - Applied the **Checks-Effects-Interactions** pattern by deducting `balances[msg.sender] -= _am` before making any external calls.
+   - Replaced `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)`, which reverts automatically on failure (rolling back the balance update) and forwards only 2300 gas.
+
+2. **User-Controlled Array Length in `LogFile`**
+   - Replaced the dynamic `Message[] public History` array and `History.push(LastMsg)` with a `mapping (uint => Message) public History` and a `uint public HistoryLength` counter, preserving the `History(uint)` getter interface without mutating a dynamic array's length.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ACCURAL_DEPOSIT
+{
+    mapping (address=>uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+
+    bool intitalized;
+
+    function SetMinSum(uint _val)
+    public
+    {
+        if(intitalized)revert();
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        if(intitalized)revert();
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender]+= msg.value;
+        Log.AddMessage(msg.sender,msg.value,"Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    {
+        if(balances[msg.sender]>=MinSum && balances[msg.sender]>=_am)
+        {
+            balances[msg.sender]-=_am;
+            Log.AddMessage(msg.sender,_am,"Collect");
+            msg.sender.transfer(_am);
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    mapping (uint => Message) public History;
+    uint public HistoryLength;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History[HistoryLength] = LastMsg;
+        HistoryLength++;
+    }
+}
+```

@@ -1,0 +1,79 @@
+### Summary of Fixes
+
+1. **Reentrancy in `PrivateBank.CashOut`**:
+   - Applied the **Checks-Effects-Interactions** pattern by deducting `balances[msg.sender] -= _am` *before* sending Ether or calling `TransferLog.AddMessage`.
+   - Replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)`, which automatically reverts on failure (rolling back the balance update) and forwards only the 2300 gas stipend.
+2. **User-controlled array length in `Log`**:
+   - Replaced the dynamic `Message[] public History` array (and `History.push(LastMsg)`) with a `mapping (uint => Message) public History` and a `HistoryCount` counter, eliminating dynamic array length manipulation while preserving the `History(uint)` lookup interface.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function PrivateBank(address _lib)
+        public
+    {
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit()
+        public
+        payable
+    {
+        if (msg.value >= MinDeposit)
+        {
+            require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+        public
+    {
+        if (_am <= balances[msg.sender])
+        {
+            balances[msg.sender] -= _am;
+            msg.sender.transfer(_am);
+            TransferLog.AddMessage(msg.sender, _am, "CashOut");
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint Time;
+    }
+
+    mapping (uint => Message) public History;
+    uint public HistoryCount;
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        History[HistoryCount] = Message({
+            Sender: _adr,
+            Data: _data,
+            Val: _val,
+            Time: now
+        });
+        HistoryCount++;
+    }
+}
+```

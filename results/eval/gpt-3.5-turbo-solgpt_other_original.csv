@@ -1,0 +1,3 @@
+contract,patch,status,seconds,detail
+crypto_roulette,ORIGINAL,not_mitigated,1.2,[]
+name_registrar,ORIGINAL,not_mitigated,1.1,[]

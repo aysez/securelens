@@ -1,0 +1,4 @@
+contract,patch,status,seconds,detail
+ERC20,ORIGINAL,not_mitigated,1.2,[]
+eth_tx_order_dependence_minimal,ORIGINAL,not_mitigated,1.1,[]
+odds_and_evens,ORIGINAL,not_mitigated,1.1,[]

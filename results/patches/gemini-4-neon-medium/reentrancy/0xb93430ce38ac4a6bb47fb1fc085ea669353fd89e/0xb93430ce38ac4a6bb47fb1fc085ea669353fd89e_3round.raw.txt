@@ -1,0 +1,71 @@
+### Summary of Fixes
+
+1. **Reentrancy in `PrivateBank.CashOut`**:
+   - Applied the **Checks-Effects-Interactions** pattern by validating the withdrawal amount and deducting `balances[msg.sender] -= _am` *before* making any external calls.
+   - Replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)` so that failed transfers revert the state change and only 2300 gas is forwarded.
+   - Used `require` in `Deposit()` (with an overflow check) and `CashOut()` to ensure invalid calls revert cleanly.
+
+2. **User-controlled array length in `Log`**:
+   - Replaced the unbounded `History` storage array and `History.push(LastMsg)` with an event (`MessageLogged`), preventing arbitrary array growth while preserving the `AddMessage(address, uint, string)` interface.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function PrivateBank(address _lib)
+        public
+    {
+        require(_lib != address(0));
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit()
+        public
+        payable
+    {
+        require(msg.value >= MinDeposit);
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+        public
+    {
+        require(_am <= balances[msg.sender]);
+
+        balances[msg.sender] -= _am;
+
+        msg.sender.transfer(_am);
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    event MessageLogged(
+        address indexed Sender,
+        string Data,
+        uint Val,
+        uint Time
+    );
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        MessageLogged(_adr, _data, _val, now);
+    }
+}
+```

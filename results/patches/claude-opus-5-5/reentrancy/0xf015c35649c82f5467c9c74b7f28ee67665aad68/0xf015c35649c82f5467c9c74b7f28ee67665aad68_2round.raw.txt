@@ -1,0 +1,128 @@
+# Fixed Contract
+
+The contract has two problems:
+
+1. **Reentrancy in `Collect`.** The contract sends Ether with `msg.sender.call.value(_am)()` and lowers `acc.balance` only afterwards. An attacker's fallback function can call `Collect` again before the balance changes and drain the bank. `Put` shares the same `Acc` state, so it is also exposed to cross-function reentrancy.
+2. **Anyone can grow `History`.** `Log.AddMessage` is public with no access control, so any address can push entries into `History` and inflate the array.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract MY_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor() public {
+        // The bank deploys its own Log, so it becomes the Log's only authorized writer
+        LogFile = new Log();
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+
+        // Interaction: if the transfer fails, the whole call reverts and the balance is restored
+        msg.sender.transfer(_am);
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;   // the MY_BANK contract that created this Log
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What Changed
+
+**Reentrancy in `Collect`:**
+- **Checks-Effects-Interactions.** `acc.balance -= _am` now runs before any Ether is sent. A reentrant call sees the already reduced balance.
+- **`transfer` replaces `call.value()()`.** `transfer` forwards only 2300 gas, which is not enough to re-enter, and it reverts automatically if the send fails. The old code silently skipped the update when the call failed.
+- **`nonReentrant` mutex** on both `Put` and `Collect`. This blocks cross-function reentrancy through the shared `Acc` mapping.
+- **`require` replaces `if`.** Calls that fail the checks now revert instead of succeeding silently.
+- **`Collect` is no longer `payable`.** Previously, Ether sent with a `Collect` call would be stuck in the contract.
+
+**Unrestricted `History` growth in `Log`:**
+- `AddMessage` is now `onlyOwner`. The owner is the `MY_BANK` contract, because the bank deploys the `Log` in its constructor. Outside callers can no longer add entries.
+- This also closes a known honeypot pattern. In the original, the deployer could pass in the address of a malicious "Log" contract that reverts on `"Collect"`, which would trap depositors' funds.
+
+**Other updates:**
+- `constructor()` replaces the deprecated same-name constructor.
+- `Holder storage` replaces `var`.

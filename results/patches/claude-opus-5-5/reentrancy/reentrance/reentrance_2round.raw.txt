@@ -1,0 +1,55 @@
+The bug is that `withdraw` sends Ether before it updates the balance. An attacker's fallback function can call `withdraw` again during the external call. The balance is still unchanged at that point, so the check passes each time and the contract can be drained. The unchecked subtraction can also underflow when re-entered.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+    mapping(address => uint) public balances;
+
+    // Simple reentrancy guard
+    bool private locked;
+
+    modifier noReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function donate(address _to) public payable {
+        // Overflow protection
+        require(balances[_to] + msg.value >= balances[_to]);
+        balances[_to] += msg.value;
+    }
+
+    function balanceOf(address _who) public view returns (uint balance) {
+        return balances[_who];
+    }
+
+    function withdraw(uint _amount) public noReentrant {
+        // Checks
+        require(balances[msg.sender] >= _amount);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _amount;
+
+        // Interactions: external call last, and revert on failure
+        require(msg.sender.call.value(_amount)());
+    }
+
+    function() public payable {}
+}
+```
+
+## What changed
+
+1. **Checks-Effects-Interactions order:** `balances[msg.sender] -= _amount` now runs before the external call. A re-entrant call will see the reduced balance and fail the check.
+2. **Reentrancy guard:** the `noReentrant` mutex blocks re-entry into `withdraw` during the call. This is defense in depth.
+3. **Call result is checked:** `require(...)` reverts the whole transaction if the transfer fails, so the balance deduction is rolled back. The original code ignored the return value.
+4. **`if` replaced with `require`:** an insufficient balance now reverts instead of silently doing nothing.
+5. **Overflow check in `donate`:** this guards against arithmetic overflow, since Solidity 0.4.x has no built-in checks. SafeMath would also work.
+
+You could also use `msg.sender.transfer(_amount)`, which forwards only 2300 gas and reverts on failure. Current best practice prefers `call` plus CEI plus a guard, because fixed gas stipends can break when gas costs change.

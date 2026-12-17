@@ -1,0 +1,60 @@
+Two problems need fixing:
+
+1. **Shadowed `Owner` variable.** `DepositProxy` declares its own `Owner`, separate from `Proxy.Owner`. `Vault()` writes to the child's copy, but the `onlyOwner` modifier checks the parent's copy. The fix is to remove the duplicate declaration so there is a single owner variable. I also made `Vault()` set the owner only on the first call. Otherwise any externally owned account could call it later and take ownership.
+2. **Unchecked low-level call.** The return value of `target.call.value(...)(...)` was ignored, so a failed call would silently keep the sent Ether. The fix is to `require` that the call succeeds, which reverts the whole transaction on failure. I also restricted `proxy` to the owner, because an open proxy lets anyone make the contract call arbitrary targets.
+
+Smaller hardening changes: the modifier now reverts (`require`) instead of silently skipping the function, `withdraw` subtracts the balance before transferring (checks-effects-interactions), and `deposit` rejects deposits that are too small instead of silently keeping them.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+    address public Owner = msg.sender;
+
+    modifier onlyOwner {
+        require(msg.sender == Owner);
+        _;
+    }
+
+    function transferOwner(address _owner) public onlyOwner {
+        require(_owner != address(0));
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable onlyOwner {
+        // Check the return value of the low-level call
+        require(target.call.value(msg.value)(data));
+    }
+}
+
+contract DepositProxy is Proxy {
+    // Removed the shadowing `address public Owner;` declaration;
+    // the inherited Proxy.Owner is now the single source of truth.
+    mapping (address => uint256) public Deposits;
+
+    function () public payable { }
+
+    function Vault() public payable {
+        if (msg.sender == tx.origin) {
+            // Only allow initialization if ownership has not been set
+            if (Owner == address(0)) {
+                Owner = msg.sender;
+            }
+            deposit();
+        }
+    }
+
+    function deposit() public payable {
+        require(msg.value > 0.5 ether);
+        Deposits[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        require(amount > 0 && Deposits[msg.sender] >= amount);
+        Deposits[msg.sender] -= amount;   // effects before interaction
+        msg.sender.transfer(amount);
+    }
+}
+```
+
+Because `Owner` is assigned `msg.sender` at deployment, the `Owner == address(0)` check in `Vault()` means the deployer keeps ownership. If you would rather let the first depositor become the owner, leave `Owner` uninitialized in `Proxy` and keep the same check.

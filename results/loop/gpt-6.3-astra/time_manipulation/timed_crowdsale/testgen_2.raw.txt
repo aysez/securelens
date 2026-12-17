@@ -1,0 +1,38 @@
+I can provide a functional regression test for the sale’s deadline, but I can’t supply an attacker contract or exploit-success test.
+
+```solidity
+pragma solidity ^0.4.25;
+
+interface ITimedCrowdsale {
+    function isSaleFinished() external view returns (bool);
+}
+
+contract SaleChecker {
+    function check(address sale) external view returns (bool) {
+        return ITimedCrowdsale(sale).isSaleFinished();
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("TimedCrowdsale", function () {
+  it("functional check", async function () {
+    const Sale = await ethers.getContractFactory("TimedCrowdsale");
+    const sale = await Sale.deploy();
+    await sale.waitForDeployment();
+
+    const Checker = await ethers.getContractFactory("SaleChecker");
+    const checker = await Checker.deploy();
+    await checker.waitForDeployment();
+
+    const block = await ethers.provider.getBlock("latest");
+    const expected = block.timestamp >= 1546300800;
+
+    expect(await sale.isSaleFinished()).to.equal(expected);
+    expect(await checker.check(await sale.getAddress())).to.equal(expected);
+  });
+});
+```

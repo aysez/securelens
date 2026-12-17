@@ -1,0 +1,67 @@
+Fix: apply checks-effects-interactions and add a reentrancy guard. The external call in `supportsToken` now happens after the state change. If a reentrant call slips through, it still fails on `hasNoBalance` and on the lock.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract ModifierEntrancy {
+    mapping (address => uint) public tokenBalance;
+    string constant name = "Nu Token";
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    // Order: reentrancy guard -> checks -> effects -> external interaction
+    function airDrop() public nonReentrant hasNoBalance {
+        // Effect first: update state before any external call
+        tokenBalance[msg.sender] += 20;
+
+        // Interaction last: external call happens after state is updated
+        require(_supportsToken(msg.sender));
+    }
+
+    function _supportsToken(address account) internal returns (bool) {
+        return keccak256(abi.encodePacked("Nu Token")) == Bank(account).supportsToken();
+    }
+
+    modifier hasNoBalance {
+        require(tokenBalance[msg.sender] == 0);
+        _;
+    }
+}
+
+contract Bank {
+    function supportsToken() external pure returns (bytes32) {
+        return (keccak256(abi.encodePacked("Nu Token")));
+    }
+}
+
+contract attack {
+    bool hasBeenCalled;
+
+    function supportsToken() external returns (bytes32) {
+        if (!hasBeenCalled) {
+            hasBeenCalled = true;
+            ModifierEntrancy(msg.sender).airDrop();
+        }
+        return (keccak256(abi.encodePacked("Nu Token")));
+    }
+
+    function call(address token) public {
+        ModifierEntrancy(token).airDrop();
+    }
+}
+```
+
+**What changed**
+
+1. **The external call moved after the state write.** Before, the `supportsToken` modifier called `msg.sender` before `tokenBalance` was updated. The attacker could re-enter `airDrop()` while its balance was still 0 and collect the airdrop twice. Now `tokenBalance[msg.sender] += 20` runs first, so a re-entrant call fails `hasNoBalance`.
+2. **Added a `nonReentrant` guard.** It blocks any re-entry into `airDrop()` during execution, which also covers cross-function reentrancy through the shared `tokenBalance` state.
+3. **The external check is still enforced.** If `supportsToken()` returns the wrong value, the `require` reverts the whole transaction, including the balance update. Moving the check to the end loses no safety.
+
+Against the `attack` contract, the re-entrant `airDrop()` now reverts. Because the attacker doesn't catch that error, the whole attack transaction reverts and no tokens are credited.

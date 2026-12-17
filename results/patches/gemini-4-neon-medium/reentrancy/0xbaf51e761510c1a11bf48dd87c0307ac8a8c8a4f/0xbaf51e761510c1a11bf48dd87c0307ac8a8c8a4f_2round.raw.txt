@@ -1,0 +1,63 @@
+### Fixes Applied
+
+1. **Reentrancy in `ETH_VAULT.CashOut`:**
+   - Applied the **Checks-Effects-Interactions** pattern by deducting `balances[msg.sender] -= _am` *before* sending Ether to `msg.sender`.
+   - Replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)`, which automatically reverts on failure and forwards a fixed 2300 gas stipend.
+   - Used `require` in `CashOut` and `Deposit` (including an overflow check) so invalid deposits or withdrawals revert instead of silently failing.
+
+2. **User-controlled array length in `Log` (`History.push(LastMsg)`):**
+   - Replaced the unbounded storage array `Message[] public History` (and shared `LastMsg` storage struct) with a Solidity `event` (`Message`), eliminating unbounded array growth while preserving the `AddMessage` interface.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function ETH_VAULT(address _log)
+    public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value > MinDeposit);
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    payable
+    {
+        require(_am <= balances[msg.sender]);
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    event Message(address indexed Sender, string Data, uint Val, uint Time);
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        Message(_adr, _data, _val, now);
+    }
+}
+```

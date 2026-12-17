@@ -1,0 +1,115 @@
+I fixed both reported issues and two related access-control problems. I haven't compiled or tested this version.
+
+### What was wrong and how it's fixed
+
+1. **Reentrancy in `Collect`:** the contract sent the Ether with `msg.sender.call.value(_am)()` before it reduced the balance. A malicious contract could call `Collect` again from its fallback function and withdraw the same balance many times.
+   - **Fix:** the balance is now reduced before the Ether is sent (checks-effects-interactions). If the transfer fails, the whole transaction reverts, so the balance can't be lost.
+2. **User-controlled array growth in `LogFile`:** anyone could call `AddMessage` and push to `History` with no limit, so storage kept growing.
+   - **Fix:** the log is now an `event`, so nothing is pushed to a storage array.
+3. **Anyone could change the settings:** anyone could call `SetMinSum`, `SetLogFile` and `Initialized`. An attacker could also call `Initialized()` early to lock the setup.
+   - **Fix:** all three are now owner-only.
+4. **Other changes:** `Collect` is no longer `payable`, deposits must be greater than zero, the code checks for overflow and underflow, and the log address can't be zero.
+
+### Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ACCURAL_DEPOSIT
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function ACCURAL_DEPOSIT() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value > 0);
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]); // overflow check
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        // Checks
+        require(_am > 0);
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interaction: revert everything if the transfer fails
+        require(msg.sender.call.value(_am)());
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    // Events instead of an unbounded storage array
+    event Message(address indexed Sender, string Data, uint Val, uint Time);
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        emit Message(_adr, _data, _val, now);
+    }
+}
+```
+
+**Notes:**
+- **Compiler version:** `emit` needs Solidity 0.4.21 or later. If you must stay on 0.4.19–0.4.20, write `Message(_adr, _data, _val, now);` without `emit`.
+- **Simpler alternative:** you could replace `call.value` with `msg.sender.transfer(_am);`. It only forwards 2300 gas, which also blocks reentrancy, but it can fail when the receiver is a contract that needs more gas.
+- **Check the log address:** in the original contract, `SetLogFile` could point `Log` at any contract. Code like this was used in "honeypot" contracts, where a fake log contract made withdrawals fail. Confirm the deployed log address points to the real `LogFile` contract.

@@ -1,0 +1,31 @@
+To fix the reentrancy vulnerability, apply the **Checks-Effects-Interactions** pattern in `withdraw`: deduct `balances[msg.sender]` before making the external call, and `require` that the call succeeds so the balance update is reverted if the transfer fails.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+  mapping(address => uint) public balances;
+
+  function donate(address _to) public payable {
+    balances[_to] += msg.value;
+  }
+
+  function balanceOf(address _who) public view returns (uint balance) {
+    return balances[_who];
+  }
+
+  function withdraw(uint _amount) public {
+    if (balances[msg.sender] >= _amount) {
+      balances[msg.sender] -= _amount;
+      require(msg.sender.call.value(_amount)());
+    }
+  }
+
+  function() public payable {}
+}
+```
+
+### What changed
+- **State update before external call**: `balances[msg.sender] -= _amount;` now executes before `msg.sender.call.value(_amount)()`, preventing both single-function and cross-function reentrancy.
+- **Checked call result**: Wrapping the external call in `require(...)` ensures that if the transfer fails, the state change is rolled back instead of silently deducting the caller's balance.

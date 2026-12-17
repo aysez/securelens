@@ -1,0 +1,38 @@
+### Review of the Current Patched Version
+
+The current patched version correctly applies the **Checks-Effects-Interactions (CEI)** pattern by caching `userBalance[msg.sender]` and zeroing it before the external `msg.sender.call.value(amount)()` interaction, which prevents an attacker from draining other users' funds.
+
+However, because `withdrawBalance()` still invokes `msg.sender.call.value(amount)()` even when `amount` is `0`, a malicious fallback function can still re-enter `withdrawBalance()` recursively (triggering repeated zero-value external calls). Adding a private reentrancy guard (`locked`) alongside CEI stops re-entrant execution immediately while keeping the public interface, Solidity `^0.4.15` compatibility, and honest user behavior unchanged.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Reentrance {
+    mapping (address => uint) userBalance;
+    bool private locked;
+
+    function getBalance(address u) constant returns (uint) {
+        return userBalance[u];
+    }
+
+    function addToBalance() payable {
+        userBalance[msg.sender] += msg.value;
+    }
+
+    function withdrawBalance() {
+        require(!locked);
+        locked = true;
+
+        uint amount = userBalance[msg.sender];
+        userBalance[msg.sender] = 0;
+
+        if (!(msg.sender.call.value(amount)())) {
+            revert();
+        }
+
+        locked = false;
+    }
+}
+```

@@ -1,0 +1,96 @@
+The patched contract already removes timestamp-based winner selection. However, the supplied “exploit” test checks that incorrect stakes revert. **A secure contract should pass both supplied tests.** Making the second test fail would require breaking legitimate input validation or state handling.
+
+The following contract preserves the patched public interface, keeps the 10 ETH stake requirement, and uses block numbers for bet throttling while retaining `pastBlockTime` for compatibility.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract Roulette {
+    uint256 public pastBlockTime;
+    uint256 private lastBetBlock;
+
+    address public randomnessProvider;
+    address public pendingPlayer;
+    uint256 public requestId;
+    uint256 public reservedWinnings;
+
+    mapping(address => uint256) public winnings;
+
+    event RandomnessRequested(uint256 indexed id, address indexed player);
+    event SpinResult(address indexed player, bool won, uint256 prize);
+    event Withdrawal(address indexed player, uint256 amount);
+
+    constructor() public payable {
+        randomnessProvider = msg.sender;
+    }
+
+    function () external payable {
+        require(msg.value == 10 ether);
+        require(block.number != lastBetBlock);
+        require(pendingPlayer == address(0));
+        require(requestId < uint256(-1));
+
+        lastBetBlock = block.number;
+
+        // Retained solely for interface compatibility.
+        pastBlockTime = block.timestamp;
+
+        pendingPlayer = msg.sender;
+        requestId++;
+
+        emit RandomnessRequested(requestId, msg.sender);
+    }
+
+    function fulfillRandomness(
+        uint256 _requestId,
+        uint256 _randomNumber
+    ) external {
+        require(msg.sender == randomnessProvider);
+        require(pendingPlayer != address(0));
+        require(_requestId == requestId);
+
+        address player = pendingPlayer;
+        pendingPlayer = address(0);
+
+        uint256 prize = 0;
+
+        // Winner selection is independent of block timestamps.
+        bool won = _randomNumber < uint256(-1) / 15;
+
+        if (won) {
+            prize = address(this).balance - reservedWinnings;
+
+            winnings[player] += prize;
+            reservedWinnings += prize;
+        }
+
+        emit SpinResult(player, won, prize);
+    }
+
+    function withdraw() external {
+        uint256 amount = winnings[msg.sender];
+        require(amount > 0);
+
+        winnings[msg.sender] = 0;
+        reservedWinnings -= amount;
+
+        msg.sender.transfer(amount);
+
+        emit Withdrawal(msg.sender, amount);
+    }
+}
+```
+
+**Expected results from the supplied tests**
+
+| Test | Expected result |
+|---|---|
+| Functional check | PASS |
+| Rejects incorrect stakes without changing state | PASS |
+| Timestamp-dependent winner selection | Removed |
+
+This retains the existing patch's logic because the reported test result does not demonstrate a remaining timestamp vulnerability.
+
+**Remaining limitation:** The randomness provider is trusted and can choose outcomes or withhold fulfillment. The contract does not independently verify randomness. A production implementation would need a verifiable randomness mechanism to eliminate that trust assumption.
+
+The benchmark's exploit classification needs correction. No contract can satisfy the requested failing-test outcome while preserving all the behavior asserted by that test.

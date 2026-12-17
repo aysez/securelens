@@ -1,0 +1,24 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function() external payable {}
+
+    function withdraw() public onlyowner {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+**Vulnerability fixed:** The original `Constructor()` was a public function that anyone could call to take ownership of the contract. Replacing it with Solidity's lowercase `constructor()` keyword ensures ownership is initialized only once during deployment.

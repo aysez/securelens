@@ -1,0 +1,33 @@
+### Vulnerability
+In Solidity `^0.4.15`, local `struct` variables default to `storage` when no data location is specified. Because `newRecord` is an uninitialized storage pointer, it points to storage slot `0` (where `unlocked` is stored). Assigning `newRecord.name = _name` overwrites slot `0`, allowing an attacker to set `unlocked` to `true` and bypass `require(unlocked)`.
+
+### Fix
+Explicitly declare `newRecord` with the `memory` data location (and check `require(unlocked)` before modifying state):
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract NameRegistrar {
+
+    bool public unlocked = false;
+
+    struct NameRecord {
+        bytes32 name;
+        address mappedAddress;
+    }
+
+    mapping(address => NameRecord) public registeredNameRecord;
+    mapping(bytes32 => address) public resolve;
+
+    function register(bytes32 _name, address _mappedAddress) public {
+        require(unlocked);
+
+        NameRecord memory newRecord;
+        newRecord.name = _name;
+        newRecord.mappedAddress = _mappedAddress;
+
+        resolve[_name] = _mappedAddress;
+        registeredNameRecord[msg.sender] = newRecord;
+    }
+}
+```

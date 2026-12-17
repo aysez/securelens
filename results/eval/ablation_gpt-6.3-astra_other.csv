@@ -1,0 +1,23 @@
+contract,patch,status,seconds,detail
+crypto_roulette,crypto_roulette_1round.sol,compile_fail,0.6,"ror: HH606: The project cannot be compiled, see reasons below.
+
+The Solidity version pragma statement in these files doesn't match any of the configured compilers in your config. Change the pragma or configure additional compiler versions in your hardhat config.
+
+  * contracts/dataset/other/crypto_roulette.sol (^0.8.24)
+
+To learn more, run the command again with --verbose
+
+Read about compiler configuration at https://hardhat.org/config
+
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1084:15)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1406:7)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1504:7)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at OverriddenTaskDefinition._action (/deps/node_modules/@typechain/hardhat/src/index.ts:23:5)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+"
+name_registrar,name_registrar_1round.sol,mitigated,2.1,"[{""title"": ""exploit uninitialized storage vulnerability"", ""file"": ""other/name_registrar_test.js"", ""contractFile"": ""other/name_registrar.sol"", ""state"": ""failed"", ""error"": ""Transaction reverted without a reason string"", ""stack"": ""Error: Transaction reverted without a reason string\n    at <UnrecognizedContract>.<unknown> (0x5fbdb2315678afecb367f032d93f642f64180aa3)\n    at <UnrecognizedContract>.<unknown> (0xe7f1725e7734ce288f8367e1bb143e90bb3f0512)\n    at EdrProviderWrapper.request (/deps/node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:446:41)\n    at HardhatEthersSigner.sendTransaction (/deps/node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:125:18)\n    at send (/deps/node_modules/ethers/src.ts/contract/contract.ts:313:20)\n    at Proxy.attack (/deps/node_modules/ethers/src.ts/contract/contract.ts:352:16)\n    at Context.<anonymous> (test/other/name_registrar_test.js:41:5)""}]"

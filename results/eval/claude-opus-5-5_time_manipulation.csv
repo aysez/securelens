@@ -1,0 +1,24 @@
+contract,patch,status,seconds,detail
+ether_lotto,ether_lotto_1round.sol,compile_fail,1.5,"type bytes memory.
+        uint256 random = uint256(sha3(block.timestamp)) % 2;
+                                 ^-------------------^
+
+contracts/time_manipulation/ether_lotto_attack.sol:15:13: TypeError: Member ""play"" not found or not visible after argument-dependent lookup in contract EtherLotto
+            target.play.value(msg.value)();
+            ^---------^
+
+Error HH600: Compilation failed
+HardhatError: HH600: Compilation failed
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:499:15)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at OverriddenTaskDefinition._action (/deps/node_modules/@typechain/hardhat/src/index.ts:28:30)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1424:63)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1504:7)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+"
+roulette,roulette_1round.sol,functional_fail,1.5,"[{""title"": ""exploit time manipulation vulnerability"", ""file"": ""time_manipulation/roulette_test.js"", ""contractFile"": ""time_manipulation/roulette.sol"", ""state"": ""failed"", ""error"": ""Transaction reverted without a reason string"", ""stack"": ""Error: Transaction reverted without a reason string\n    at <UnrecognizedContract>.<unknown> (0x5fbdb2315678afecb367f032d93f642f64180aa3)\n    at EdrProviderWrapper.request (/deps/node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:446:41)\n    at HardhatEthersSigner.sendTransaction (/deps/node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:125:18)\n    at Context.<anonymous> (test/time_manipulation/roulette_test.js:51:16)""}]"
+timed_crowdsale,timed_crowdsale_1round.sol,functional_fail,1.5,"[{""title"": ""exploit time manipulation vulnerability"", ""file"": ""time_manipulation/timed_crowdsale_test.js"", ""contractFile"": ""time_manipulation/timed_crowdsale.sol"", ""state"": ""failed"", ""error"": ""incorrect number of arguments to constructor"", ""stack"": ""Error: incorrect number of arguments to constructor\n    at ContractFactory.getDeployTransaction (/deps/node_modules/ethers/src.ts/contract/factory.ts:87:19)\n    at ContractFactory.deploy (/deps/node_modules/ethers/src.ts/contract/factory.ts:105:31)\n    at deployContracts (test/time_manipulation/timed_crowdsale_test.js:21:41)\n    at loadFixture (/deps/node_modules/@nomicfoundation/hardhat-network-helpers/src/loadFixture.ts:59:18)\n    at Context.<anonymous> (test/time_manipulation/timed_crowdsale_test.js:36:24)""}]"

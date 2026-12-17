@@ -1,0 +1,121 @@
+The corrected contract preserves the original public interface and withdrawal behavior while preventing reentrancy through a withdrawal lock and the checks-effects-interactions pattern. It also restores the original `Log` contract and removes unnecessary preconditions introduced by the patch.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract U_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping(address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 2 ether;
+
+    bool private locked = false;
+
+    constructor(address log) public
+    {
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+        public
+        payable
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        payable
+    {
+        // Prevent nested withdrawals.
+        if (locked)
+        {
+            return;
+        }
+
+        Holder storage acc = Acc[msg.sender];
+
+        if (
+            acc.balance >= MinSum &&
+            acc.balance >= _am &&
+            now > acc.unlockTime
+        )
+        {
+            locked = true;
+
+            // Update the balance before transferring Ether.
+            acc.balance -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                acc.balance += _am;
+            }
+
+            locked = false;
+        }
+    }
+
+    function()
+        public
+        payable
+    {
+        Put(0);
+    }
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+
+        History.push(LastMsg);
+    }
+}
+```
+
+**Security and compatibility changes**
+
+- Prevents recursive withdrawals using a private lock.
+- Deducts the withdrawal amount before the external call.
+- Restores the balance if the Ether transfer fails.
+- Preserves the original `payable` declaration on `Collect`.
+- Preserves silent failure for unsuccessful withdrawals.
+- Restores the original `History` getter and storage-based logging.
+- Removes additional restrictions on deposits, withdrawal amounts, and constructor arguments.
+
+The contract targets Solidity `0.4.25` and preserves the original public ABI. No commands or tests were run, as requested.

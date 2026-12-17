@@ -1,0 +1,55 @@
+## Vulnerability: Uninitialized Storage Pointer
+
+In Solidity `<0.5.0`, a local struct declared without a data location defaults to **`storage`**. An uninitialized storage pointer points to **slot 0**, so writing to it overwrites the contract's own state variables:
+
+- `newRecord.name = _name;` writes to **slot 0**, which holds `unlocked`.
+- `newRecord.mappedAddress = _mappedAddress;` writes to **slot 1**.
+
+An attacker can call `register()` with a `_name` whose last byte is non-zero (for example `0x...01`). That sets `unlocked = true` and bypasses `require(unlocked)`.
+
+A second problem is that `require(unlocked)` sits at the end of the function. The check should come first, before any state changes (checks-effects pattern).
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract NameRegistrar {
+
+    bool public unlocked = false;
+
+    struct NameRecord {
+        bytes32 name;
+        address mappedAddress;
+    }
+
+    mapping(address => NameRecord) public registeredNameRecord;
+    mapping(bytes32 => address) public resolve;
+
+    function register(bytes32 _name, address _mappedAddress) public {
+        // Check first, before any state modification
+        require(unlocked);
+
+        // Explicitly use 'memory' so we don't get an uninitialized storage pointer
+        NameRecord memory newRecord;
+        newRecord.name = _name;
+        newRecord.mappedAddress = _mappedAddress;
+
+        resolve[_name] = _mappedAddress;
+        registeredNameRecord[msg.sender] = newRecord;
+    }
+}
+```
+
+## Summary of Changes
+
+1. **`NameRecord memory newRecord;`**: the struct is now a temporary in memory and can no longer overwrite storage slots 0 and 1. This is what removes the reported issue.
+2. **`require(unlocked)` moved to the top**: the function now validates before modifying state, following the checks-effects pattern.
+
+Optionally, you could avoid the local variable entirely:
+
+```solidity
+registeredNameRecord[msg.sender] = NameRecord(_name, _mappedAddress);
+```
+
+Upgrading to Solidity `>=0.5.0` also prevents this class of bug, because explicit data locations are required there.

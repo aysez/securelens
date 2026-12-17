@@ -1,0 +1,26 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function () external payable {}
+
+    function withdraw() public onlyowner {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+**Vulnerability fixed:** The original `missing()` function was publicly callable because its name did not exactly match the contract name `Missing`. Anyone could claim ownership and withdraw all funds.
+
+Using the `constructor()` keyword ensures ownership is assigned only once, during deployment.

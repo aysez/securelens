@@ -1,0 +1,38 @@
+Main bug: `withdraw` checks `amount >= balances[msg.sender]` when it should be `<=`. As written, a user can withdraw any amount at least as large as their balance, and the subtraction then underflows, giving them a huge balance. That lets anyone drain the contract. The update also happens after the external transfer, so it doesn't follow checks-effects-interactions.
+
+**Fixed contract:**
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        assert(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        to.transfer(address(this).balance);
+    }
+}
+```
+
+**Changes:**
+1. `require(amount >= balances[msg.sender])` became `require(amount <= balances[msg.sender])`, so users can't withdraw more than they deposited, and the underflow is gone.
+2. The balance is now updated before the transfer (checks-effects-interactions).
+3. `this.balance` became `address(this).balance`, which avoids the deprecation warning in 0.4.24.

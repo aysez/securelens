@@ -1,0 +1,44 @@
+Here is the fixed contract compatible with Solidity `^0.4.19`:
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Token {
+    function transfer(address _to, uint _value) public returns (bool success);
+    function balanceOf(address _owner) public constant returns (uint balance);
+}
+
+contract EtherGet {
+    address owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function EtherGet() public {
+        owner = msg.sender;
+    }
+
+    function withdrawTokens(address tokenContract) public onlyOwner {
+        Token tc = Token(tokenContract);
+        require(tc.transfer(owner, tc.balanceOf(this)));
+    }
+
+    function withdrawEther() public onlyOwner {
+        owner.transfer(this.balance);
+    }
+
+    function getTokens(uint num, address addr) public onlyOwner {
+        require(addr != address(0));
+        for (uint i = 0; i < num; i++) {
+            require(addr.call());
+        }
+    }
+}
+```
+
+### Summary of Fixes
+1. **Access Control (`onlyOwner`)**: Added an `onlyOwner` modifier (`require(msg.sender == owner);`) and applied it to `withdrawTokens`, `withdrawEther`, and `getTokens` so unauthorized users cannot trigger withdrawals or arbitrary external calls.
+2. **Checked ERC-20 `transfer` Return Value**: Wrapped `tc.transfer(owner, tc.balanceOf(this))` in `require(...)` so the transaction reverts if the token transfer fails.
+3. **Checked Low-Level Call Return Value & Removed Redundant `.value(0 wei)`**: Replaced `addr.call.value(0 wei)()` with `require(addr.call())` (and added a zero-address check) so failed low-level calls revert instead of silently failing.

@@ -1,0 +1,43 @@
+## Review
+
+The current patch is correct, and I'd keep it essentially as is.
+
+**The vulnerability (SWC-112, delegatecall to untrusted callee):** In the original contract, anyone can call `forward` with any `callee` and `_data`. `delegatecall` runs the callee's code in the `Proxy`'s own context, meaning its storage, balance and `msg.sender`. An attacker can therefore supply a malicious contract that overwrites storage slot 0 (`owner`), calls `selfdestruct`, or otherwise takes over the proxy.
+
+**Why the patch works:** The `onlyOwner` modifier makes sure only the trusted deployer can choose which code runs in the proxy's context. That is the only precondition needed to stop the attack.
+
+**Honest use is unchanged:**
+- The contract name, the parameterless constructor and the `forward(address,bytes)` signature are all the same.
+- No events existed, and none are added.
+- The owner can still forward arbitrary delegatecalls exactly as before.
+- No other restrictions are added. For example, there is no callee whitelist, which would change the interface or the intended behaviour.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+
+    address owner;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function forward(address callee, bytes _data) public onlyOwner {
+        require(callee.delegatecall(_data));
+    }
+
+}
+```
+
+**Suggested regression tests (local Hardhat):**
+1. The deployer calls `forward` with a benign library call and it succeeds.
+2. A non-owner calls `forward` and it reverts.
+3. A non-owner calls `forward` with a malicious contract that writes slot 0 or calls `selfdestruct`. The call reverts and both `owner` and the contract code stay intact.

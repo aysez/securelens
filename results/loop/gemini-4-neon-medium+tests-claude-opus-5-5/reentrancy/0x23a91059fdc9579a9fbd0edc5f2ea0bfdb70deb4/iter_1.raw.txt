@@ -1,0 +1,94 @@
+### Root Cause of the Functional Failure
+
+In the previous patch, `Log.AddMessage` was restricted with an `onlyOwner` modifier where `owner` is set to the deployer EOA (`msg.sender` in `Log()`). However, in the deployment flow, `Log` is deployed first by the EOA and its address is passed to `PrivateBank`. When `PrivateBank.Deposit` or `PrivateBank.CashOut` calls `TransferLog.AddMessage(...)`, `msg.sender` inside `Log` is the `PrivateBank` contract rather than the deployer EOA, causing every honest deposit and withdrawal to revert.
+
+### Fix
+
+1. Remove the `onlyOwner` restriction from `Log` so `PrivateBank` can log deposits and withdrawals as in the original contract.
+2. Keep the reentrancy fix in `PrivateBank.CashOut` using both **Checks-Effects-Interactions** (updating `balances[msg.sender]` before the external call and requiring the call to succeed so state reverts on failure) and a **`noReentrant` mutex guard**.
+
+### Corrected Contract
+
+```solidity
+/*
+ * @source: etherscan.io 
+ * @author: -
+ * @vulnerable_at_lines: 38
+ */
+
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked;
+
+    modifier noReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateBank(address _log) public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    noReentrant
+    {
+        if (msg.value >= MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    noReentrant
+    {
+        if (_am <= balances[msg.sender])
+        {
+            balances[msg.sender] -= _am;
+            require(msg.sender.call.value(_am)());
+            TransferLog.AddMessage(msg.sender, _am, "CashOut");
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

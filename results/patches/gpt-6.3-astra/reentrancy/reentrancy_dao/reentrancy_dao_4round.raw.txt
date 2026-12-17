@@ -1,0 +1,36 @@
+The vulnerability is fixed using the **Checks-Effects-Interactions (CEI)** pattern. The caller’s credit is reset to zero before transferring Ether, preventing reentrant withdrawals.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+    mapping(address => uint) credit;
+    uint balance;
+
+    function withdrawAll() public {
+        uint oCredit = credit[msg.sender];
+
+        if (oCredit > 0) {
+            // Update state before the external call
+            credit[msg.sender] = 0;
+            balance -= oCredit;
+
+            // Perform the external call last
+            bool callResult = msg.sender.call.value(oCredit)();
+            require(callResult);
+        }
+    }
+
+    function deposit() public payable {
+        credit[msg.sender] += msg.value;
+        balance += msg.value;
+    }
+}
+```
+
+**Why this fixes the vulnerability**
+- The caller’s credit is cleared before the external call, preventing repeated withdrawals of the same funds.
+- All state updates occur before transferring Ether.
+- If the transfer fails, `require(callResult)` reverts the transaction and restores the previous state.
+
+The original Solidity version and contract interface are preserved.

@@ -1,0 +1,125 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Ownable
+{
+    address public newOwner;
+    address public owner = msg.sender;
+
+    modifier onlyOwner
+    {
+        require(owner == msg.sender);
+        _;
+    }
+
+    function changeOwner(address addr)
+        public
+        onlyOwner
+    {
+        require(addr != address(0));
+        newOwner = addr;
+    }
+
+    function confirmOwner()
+        public
+    {
+        require(msg.sender == newOwner);
+        owner = newOwner;
+        newOwner = address(0);
+    }
+}
+
+contract Token is Ownable
+{
+    // FIX: removed the duplicate `address owner` that shadowed Ownable.owner
+
+    function WithdrawToken(address token, uint256 amount, address to)
+        public
+        onlyOwner
+    {
+        // FIX: check the return value of the low-level call
+        require(token.call(bytes4(keccak256("transfer(address,uint256)")), to, amount));
+    }
+}
+
+contract TokenBank is Token
+{
+    uint public MinDeposit;
+    mapping (address => uint) public Holders;
+
+    // FIX: initialization moved to the constructor so it cannot be
+    // called later by anyone to take ownership
+    function TokenBank()
+        public
+    {
+        owner = msg.sender;
+        MinDeposit = 1 ether;
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+
+    function Deposit()
+        public
+        payable
+    {
+        if (msg.value > MinDeposit)
+        {
+            Holders[msg.sender] += msg.value;
+        }
+    }
+
+    function WitdrawTokenToHolder(address _to, address _token, uint _amount)
+        public
+        onlyOwner
+    {
+        if (Holders[_to] > 0)
+        {
+            Holders[_to] = 0;
+            WithdrawToken(_token, _amount, _to);
+        }
+    }
+
+    // FIX: not payable, checks the holder's balance (not the owner's),
+    // updates state before the external call, and checks the call result
+    function WithdrawToHolder(address _addr, uint _wei)
+        public
+        onlyOwner
+    {
+        require(_addr != address(0));
+        require(Holders[_addr] >= _wei);
+
+        Holders[_addr] -= _wei;
+        require(_addr.call.value(_wei)());
+    }
+
+    function Bal() public constant returns (uint) { return this.balance; }
+}
+```
+
+# What Was Fixed
+
+1. **Shadowed `owner` variable.** `Token` declared its own `owner`, which shadowed `Ownable.owner`. Functions in different contracts were therefore reading and writing different storage slots. I removed the duplicate, so there is now a single `owner`.
+
+2. **Unchecked low-level calls.**
+   - `WithdrawToken`: the result of `token.call(...)` is now wrapped in `require(...)`, so a failed transfer reverts.
+   - `WithdrawToHolder`: the original `_addr.call.value(_wei);` never actually ran the call because the trailing `()` was missing. Ether was never sent, but the balance was still subtracted. It is now `require(_addr.call.value(_wei)());`.
+
+3. **Ownership takeover through `initTokenBank`.** This public function let anyone set `owner = msg.sender` and then drain the contract. Its logic is now in the constructor, `function TokenBank()`, which only runs once at deployment.
+
+4. **Reentrancy and logic errors in `WithdrawToHolder`.**
+   - The holder's balance is now reduced before the external call (checks-effects-interactions pattern).
+   - The original checked `Holders[msg.sender]` (the owner's balance) instead of `Holders[_addr]`. That check has been corrected.
+   - The function is no longer `payable`, so ether can't be sent to it by accident.
+
+5. **Locked ether.** Ether can now be withdrawn through `WithdrawToHolder`, because the call is actually executed.
+
+6. **Silent modifier failure.** `onlyOwner` used `if (...) _;`, which quietly did nothing for unauthorized callers instead of reverting. It now uses `require`. `confirmOwner` also reverts on unauthorized callers.
+
+7. **Minor cleanups.** I replaced the deprecated `sha3` with `keccak256` and added explicit `public` visibility.

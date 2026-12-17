@@ -1,0 +1,54 @@
+## Review of the current patch
+
+The current patch is already correct:
+
+- **Overflow fixed.** `increaseLockTime` now uses `SafeMath.add`. A huge `_secondsToIncrease` that would wrap `lockTime` back to a small value, letting funds be withdrawn early, now reverts.
+- **Honest behaviour preserved.** Deposits, normal lock-time increases and withdrawals after the lock expires all work as before. The only new revert is for an addition that would overflow, which is exactly the attack.
+- **Withdraw is already safe.** Its checks-effects-interactions ordering was already present in the original.
+
+There is one portability issue. The pragma `^0.4.10` allows compilers 0.4.10 to 0.4.16, but the `pure` keyword only exists from 0.4.17. If your Hardhat setup pins an early 0.4.x compiler, the patch won't compile. The version below avoids this by doing the overflow checks inline, so it compiles on every 0.4.x from 0.4.10 onward. Its behaviour is identical.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.10;
+
+contract TimeLock {
+
+    mapping(address => uint) public balances;
+    mapping(address => uint) public lockTime;
+
+    function deposit() public payable {
+        uint newBalance = balances[msg.sender] + msg.value;
+        require(newBalance >= balances[msg.sender]);      // overflow check
+        balances[msg.sender] = newBalance;
+
+        uint newLock = now + 1 weeks;
+        require(newLock >= now);                          // overflow check
+        lockTime[msg.sender] = newLock;
+    }
+
+    function increaseLockTime(uint _secondsToIncrease) public {
+        uint newLock = lockTime[msg.sender] + _secondsToIncrease;
+        require(newLock >= lockTime[msg.sender]);         // prevents wrap-around to an early unlock time
+        lockTime[msg.sender] = newLock;
+    }
+
+    function withdraw() public {
+        require(balances[msg.sender] > 0);
+        require(now > lockTime[msg.sender]);
+
+        uint transferValue = balances[msg.sender];
+        balances[msg.sender] = 0;                         // effects before interaction
+        msg.sender.transfer(transferValue);
+    }
+}
+```
+
+## Expected regression-test outcomes
+
+1. **Normal flow.** `deposit` with value, then attempt `withdraw` before one week: it reverts. Advance time past one week, then `withdraw`: it succeeds and the balance becomes 0.
+2. **Normal increase.** `increaseLockTime(3600)` raises `lockTime` by 3600, and withdrawal is delayed accordingly.
+3. **Attack.** `increaseLockTime(2**256 - lockTime[user])` now reverts. `lockTime` is unchanged and an immediate `withdraw` still reverts.
+
+The public interface is unchanged: the `balances` and `lockTime` getters plus `deposit`, `increaseLockTime` and `withdraw`.

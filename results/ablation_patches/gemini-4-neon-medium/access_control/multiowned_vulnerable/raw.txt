@@ -1,0 +1,51 @@
+### Review of the Current Patched Version
+
+The vulnerability in the original contract is the missing `onlyOwner` modifier on `newOwner(address _owner)`, which allows any caller to register themselves as an owner and subsequently drain funds via `TestContract.withdrawAll()`.
+
+The current patched version fixes this by adding `onlyOwner` to `newOwner`, **but introduces two extra `require` preconditions that are not needed to stop the attack and can break existing honest usage**:
+1. `require(owners[_owner] == 0);` in `newOwner` — prevents an existing owner from calling `newOwner` for an already-registered address (which previously succeeded).
+2. `require(_owner != root);` in `deleteOwner` — prevents `root` from deleting itself (renouncing ownership), which the original contract allowed.
+
+Removing those two extra `require` checks while keeping `onlyOwner` on `newOwner` eliminates the vulnerability and preserves all original honest behavior and public interfaces.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract MultiOwnable {
+    address public root;
+    mapping (address => address) public owners; // owner => parent of owner
+
+    constructor() public {
+        root = msg.sender;
+        owners[root] = root;
+    }
+
+    modifier onlyOwner() {
+        require(owners[msg.sender] != 0);
+        _;
+    }
+
+    function newOwner(address _owner) onlyOwner external returns (bool) {
+        require(_owner != 0);
+        owners[_owner] = msg.sender;
+        return true;
+    }
+
+    function deleteOwner(address _owner) onlyOwner external returns (bool) {
+        require(owners[_owner] == msg.sender || (owners[_owner] != 0 && msg.sender == root));
+        owners[_owner] = 0;
+        return true;
+    }
+}
+
+contract TestContract is MultiOwnable {
+    function withdrawAll() public onlyOwner {
+        msg.sender.transfer(address(this).balance);
+    }
+
+    function() public payable {
+    }
+}
+```

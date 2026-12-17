@@ -1,0 +1,42 @@
+## Review of the patched version
+
+The first patched version is correct:
+
+- **The fix works.** For unsigned integers, `a + b` wraps around exactly when the result is smaller than `a`. So `require(newBalance >= sellerBalance)` rejects every overflowing call. Every non-overflowing call still succeeds.
+- **The interface is unchanged.** The contract name, the `add(uint) returns (bool)` signature and its visibility all stay the same. Functions without a visibility keyword were already `public` in 0.4.x, so marking it `public` changes nothing.
+- **No extra preconditions.** The only new check is the overflow guard. Honest calls that don't overflow behave as before.
+- **Return value.** The original never set its `bool`, so it always returned `false`. Returning `true` on success is the intended meaning and doesn't affect callers, since a failed add now reverts.
+
+I'd avoid the SafeMath alternative under this pragma. `pure` was introduced in Solidity 0.4.17, so it won't compile with 0.4.15 or 0.4.16, which `^0.4.15` allows. It also adds a library that isn't needed.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Overflow {
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        uint newBalance = sellerBalance + value;
+        // Revert if the addition overflowed (wrapped around past 2^256 - 1)
+        require(newBalance >= sellerBalance);
+
+        sellerBalance = newBalance;
+        return true;
+    }
+}
+```
+
+## Expected regression-test behaviour
+
+| Scenario | Original | Fixed |
+|---|---|---|
+| `add(100)` from 0 | balance = 100 | balance = 100 |
+| Several small adds | values add up | values add up |
+| `add(0)` | no change | no change (succeeds) |
+| `add(2**256 - 1)` from 0 | succeeds | succeeds (exactly max, no overflow) |
+| `add(1)` when balance = `2**256 - 1` | wraps to 0 | **reverts**, balance unchanged |
+| `add(2**256 - 1)` when balance > 0 | wraps around | **reverts**, balance unchanged |
+
+`sellerBalance` is private, so tests will need to read it with `eth_getStorageAt` at slot 0, or check for the revert directly.

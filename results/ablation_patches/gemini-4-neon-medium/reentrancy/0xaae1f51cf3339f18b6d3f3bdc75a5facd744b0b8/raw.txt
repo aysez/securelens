@@ -1,0 +1,98 @@
+### Review of the Current Patched Version
+
+1. **Reentrancy fix in `DEP_BANK.Collect`:** Updating `balances[msg.sender] -= _am` before `msg.sender.call.value(_am)()` and checking the return value with `require` stops the reentrancy exploit. Adding a private reentrancy guard (`locked`) and calling `Log.AddMessage` only after the transfer succeeds further hardens `Collect` and preserves the original logging behavior.
+2. **Unnecessary interface change in `LogFile`:** The current patch replaces `Message[] public History` with a `mapping (uint => Message) public History` and adds a new `uint public HistoryCount` state variable. `LogFile` is not vulnerable (`LastMsg` is a state variable, not an uninitialized local storage pointer), and changing `History` / adding `HistoryCount` alters the contract's public interface and out-of-bounds getter behavior. `LogFile` should be restored to its original implementation.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract DEP_BANK
+{
+    mapping (address=>uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    bool private locked;
+
+    function SetMinSum(uint _val)
+    public
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    {
+        require(!locked);
+        if (balances[msg.sender] >= MinSum && balances[msg.sender] >= _am)
+        {
+            locked = true;
+            balances[msg.sender] -= _am;
+            require(msg.sender.call.value(_am)());
+            Log.AddMessage(msg.sender, _am, "Collect");
+            locked = false;
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

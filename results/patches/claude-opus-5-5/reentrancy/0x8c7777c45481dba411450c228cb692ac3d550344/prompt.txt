@@ -1,0 +1,86 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+mapping (address => uint) public balances;
+
+Log TransferLog;
+
+uint public MinDeposit = 1 ether;
+
+function ETH_VAULT(address _log)
+public
+{
+TransferLog = Log(_log);
+}
+
+function Deposit()
+public
+payable
+{
+if(msg.value > MinDeposit)
+{
+balances[msg.sender]+=msg.value;
+TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+}
+}
+
+function CashOut(uint _am)
+public
+payable
+{
+if(_am<=balances[msg.sender])
+{
+
+if(msg.sender.call.value(_am)())
+{
+balances[msg.sender]-=_am;
+TransferLog.AddMessage(msg.sender,_am,"CashOut");
+}
+}
+}
+
+function() public payable{}
+
+}
+
+contract Log
+{
+
+struct Message
+{
+address Sender;
+string  Data;
+uint Val;
+uint  Time;
+}
+
+Message[] public History;
+
+Message LastMsg;
+
+function AddMessage(address _adr,uint _val,string _data)
+public
+{
+LastMsg.Sender = _adr;
+LastMsg.Time = now;
+LastMsg.Val = _val;
+LastMsg.Data = _data;
+History.push(LastMsg);
+}
+}"
+Errors:
+- Log (shared/reentrancy/0x8c7777c45481dba411450c228cb692ac3d550344.sol#53-78) contract sets array length with a user-controlled value:
+	- History.push(LastMsg) (shared/reentrancy/0x8c7777c45481dba411450c228cb692ac3d550344.sol#75)
+
+- Reentrancy in ETH_VAULT.CashOut(uint256) (shared/reentrancy/0x8c7777c45481dba411450c228cb692ac3d550344.sol#34-47):
+	External calls:
+	- msg.sender.call.value(_am)() (shared/reentrancy/0x8c7777c45481dba411450c228cb692ac3d550344.sol#41)
+	State variables written after the call(s):
+	- balances[msg.sender] -= _am (shared/reentrancy/0x8c7777c45481dba411450c228cb692ac3d550344.sol#43)
+	ETH_VAULT.balances (shared/reentrancy/0x8c7777c45481dba411450c228cb692ac3d550344.sol#11) can be used in cross function reentrancies:
+	- ETH_VAULT.CashOut(uint256) (shared/reentrancy/0x8c7777c45481dba411450c228cb692ac3d550344.sol#34-47)
+	- ETH_VAULT.Deposit() (shared/reentrancy/0x8c7777c45481dba411450c228cb692ac3d550344.sol#23-32)
+	- ETH_VAULT.balances (shared/reentrancy/0x8c7777c45481dba411450c228cb692ac3d550344.sol#11)
+

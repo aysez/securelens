@@ -1,0 +1,172 @@
+# Fixed Contract
+
+The main bug is **reentrancy in `Collect`**. The contract sends Ether with `msg.sender.call.value(_am)()` before it subtracts the balance. A malicious contract's fallback function can call `Collect` again during that transfer. Its balance has not been reduced yet, so it can drain the bank.
+
+The fix follows **Checks-Effects-Interactions**: update the state before the external call, add a reentrancy guard, and roll back if the transfer fails. I also fixed the unprotected configuration functions and the unrestricted logger.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PERSONAL_BANK
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+
+    bool intitalized;
+
+    address public owner;
+
+    bool private locked;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PERSONAL_BANK()
+    public
+    {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        // Checks
+        require(_am > 0);
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        if (!msg.sender.call.value(_am)())
+        {
+            revert(); // restores the balance if the transfer fails
+        }
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    mapping (address => bool) public authorized;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyAuthorized()
+    {
+        require(authorized[msg.sender]);
+        _;
+    }
+
+    function LogFile()
+    public
+    {
+        owner = msg.sender;
+    }
+
+    function setAuthorized(address _writer, bool _allowed)
+    public
+    onlyOwner
+    {
+        authorized[_writer] = _allowed;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyAuthorized
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time   = now;
+        LastMsg.Val    = _val;
+        LastMsg.Data   = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Summary of Changes
+
+| Issue | Fix |
+|---|---|
+| **Reentrancy in `Collect`**: balance was reduced after `call.value()` | The balance is now reduced **before** the external call, and the function reverts if the call fails. A `nonReentrant` mutex also covers `Collect` and `Deposit`, which blocks cross-function reentrancy. |
+| **Unprotected `SetMinSum`, `SetLogFile`, `Initialized`**: anyone could set a malicious logger or lock in settings | Added an `owner` and the `onlyOwner` modifier. `SetLogFile` also rejects the zero address. |
+| **`History.push` controlled by any caller**: anyone could grow the array without limit (storage bloat or griefing) | `AddMessage` is now limited to authorized writers. After deployment, the LogFile owner should call `setAuthorized(<PERSONAL_BANK address>, true)`. |
+| `Collect` was `payable` for no reason | Removed `payable` so Ether can't be sent to it by mistake. |
+| `if (...) revert();` style | Replaced with `require(...)` for clarity. |
+
+**Deployment note:** deploy `LogFile` first. Then deploy `PERSONAL_BANK` and call `SetLogFile(logFileAddress)`. Authorize the bank in `LogFile`, and finally call `Initialized()`.

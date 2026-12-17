@@ -1,0 +1,23 @@
+To fix both the **reentrancy** and **unchecked low-level call** vulnerabilities:
+
+1. **Follow the Checks-Effects-Interactions pattern:** Read the sender's balance into a local variable and reset `balances[msg.sender] = 0` *before* making the external call.
+2. **Check the return value:** Capture the `bool` returned by `call.value(...)()` and verify it with `require(success)` so failed transfers revert and restore state.
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract keepMyEther {
+    mapping(address => uint256) public balances;
+
+    function () payable public {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw() public {
+        uint256 amount = balances[msg.sender];
+        balances[msg.sender] = 0;
+        bool success = msg.sender.call.value(amount)();
+        require(success);
+    }
+}
+```

@@ -1,0 +1,140 @@
+# Fixed MONEY_BOX contract (reentrancy in `Collect`)
+
+## Problems with the current patch
+
+The current patch does remove the reentrancy, but it also breaks the interface and the behaviour that honest users rely on:
+
+1. **`SetLogFile(address)` was removed.** This changes the public interface.
+2. **New preconditions were added.** `onlyOwner` is now on `SetMinSum` and `Initialized`. Overflow `require`s were added to `Put`. `Collect` now reverts where it used to return silently. None of these are needed to stop the attack.
+3. **`transfer` replaced `call`.** `transfer` forwards only 2300 gas. Honest users behind contract wallets (multisigs, proxies) that previously could withdraw would now always fail.
+4. **`Collect` lost `payable`, and new public getters were added.** Both change the ABI.
+5. **`Log.AddMessage` became `onlyOwner`.** This breaks any externally deployed log set through `SetLogFile`, because that log's owner would not be `MONEY_BOX`.
+
+## The minimal fix
+
+The fix applies Checks-Effects-Interactions inside `Collect`:
+
+- The balance is debited **before** the external call.
+- If the call fails, the debit is restored.
+
+A re-entrant `Collect` call therefore sees the already-reduced balance and cannot withdraw more than the caller owns. Everything else matches the original.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract MONEY_BOX   
+{
+    struct Holder   
+    {
+        uint unlockTime;
+        uint balance;
+    }
+    
+    mapping (address => Holder) public Acc;
+    
+    uint public MinSum;
+    
+    Log LogFile;
+    
+    bool intitalized;
+    
+    function SetMinSum(uint _val)
+    public
+    {
+        if(intitalized)throw;
+        MinSum = _val;
+    }
+    
+    function SetLogFile(address _log)
+    public
+    {
+        if(intitalized)throw;
+        LogFile = Log(_log);
+    }
+    
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+    
+    function Put(uint _lockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        if(now+_lockTime>acc.unlockTime)acc.unlockTime=now+_lockTime;
+        LogFile.AddMessage(msg.sender,msg.value,"Put");
+    }
+    
+    function Collect(uint _am)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        if( acc.balance>=MinSum && acc.balance>=_am && now>acc.unlockTime)
+        {
+            // Effects first: debit the balance BEFORE the external call,
+            // so any re-entrant call sees the reduced balance.
+            acc.balance -= _am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender,_am,"Collect");
+            }
+            else
+            {
+                // Transfer failed: restore the balance (same net effect
+                // as the original, where the balance was left unchanged).
+                acc.balance += _am;
+            }
+        }
+    }
+    
+    function() 
+    public 
+    payable
+    {
+        Put(0);
+    }
+    
+}
+
+
+contract Log 
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Why this works
+
+- **Attack blocked.** During `msg.sender.call.value(_am)()`, the attacker's `acc.balance` has already been reduced by `_am`. A re-entrant `Collect` call can only pass `acc.balance >= _am` against what is genuinely left. The attacker can split a withdrawal across nested calls, but the total withdrawn can never exceed their deposit.
+- **Honest behaviour preserved:**
+  - `call` still forwards all gas, so contract wallets keep working.
+  - Failed sends leave the balance unchanged, as before.
+  - Unmet conditions still return silently instead of reverting.
+  - `Put`, the fallback, `SetMinSum`, `SetLogFile`, `Initialized` and `Log` are unchanged.
+  - The ABI is identical to the original.

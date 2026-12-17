@@ -1,0 +1,132 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+    address public owner;
+
+    Log TransferLog;
+
+    bool private locked;
+
+    modifier onlyOwner() {
+        // FIX: use msg.sender instead of tx.origin (phishing-resistant auth)
+        require(msg.sender == owner);
+        _;
+    }
+
+    // FIX: reentrancy guard (defence in depth, also blocks cross-function reentrancy)
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateDeposit() public
+    {
+        owner = msg.sender;
+        TransferLog = new Log();
+    }
+
+    function setLog(address _lib) public onlyOwner
+    {
+        require(_lib != address(0));
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(msg.value >= MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+        public
+        nonReentrant
+    {
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // FIX: Checks-Effects-Interactions — update state BEFORE the external call
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // FIX: use transfer (2300 gas stipend, reverts on failure)
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    // FIX: only the deploying contract (PrivateDeposit) may write to the log
+    address public writer;
+
+    function Log() public
+    {
+        writer = msg.sender;
+    }
+
+    modifier onlyWriter() {
+        require(msg.sender == writer);
+        _;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+        onlyWriter
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time   = now;
+        LastMsg.Val    = _val;
+        LastMsg.Data   = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+# What Changed
+
+1. **Reentrancy in `CashOut`**
+   - The original code sent ETH with `msg.sender.call.value(_am)()` and only reduced `balances[msg.sender]` afterwards. A malicious fallback function could call `CashOut` again before the balance changed and drain the contract.
+   - The balance is now reduced before any external interaction (Checks-Effects-Interactions).
+   - ETH is now sent with `transfer`, which forwards only 2300 gas and reverts if the transfer fails.
+   - A `nonReentrant` mutex is added to both `Deposit` and `CashOut`. This also blocks the cross-function reentrancy that Slither flagged on `balances`.
+
+2. **Writable `History` array in `Log`**
+   - Anyone could call `AddMessage` and grow `History` without limit.
+   - Only the creating contract (`writer`) can now append, so the array grows only through real deposits and withdrawals.
+
+3. **`tx.origin` authentication**
+   - `tx.origin` was replaced with `msg.sender` in `onlyOwner`, so the owner can't be phished into calling `setLog` through a malicious contract.
+
+4. **Minor hardening**
+   - Functions have explicit `public` visibility.
+   - `require` replaces silent `if` failures.
+   - Zero-amount withdrawals are rejected.
+   - `setLog` rejects the zero address.
+
+**Note:** This contract pattern is a known honeypot. The owner can use `setLog` to point `TransferLog` at a contract whose `AddMessage` reverts for everyone except the owner, which locks users' withdrawals. If you don't need a swappable logger, remove `setLog` entirely. If you keep it, note that a replacement `Log` will reject calls unless its `writer` is this contract.

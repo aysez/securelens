@@ -1,0 +1,31 @@
+### Review of the Current Patched Version
+
+The current patched version is sound and addresses the vulnerabilities in the original contract without breaking honest-user behavior or altering the public interface:
+
+1. **Unchecked low-level call (`UNCHECKED_LL_CALLS`) fixed:** Capturing the boolean return value of `msg.sender.call.value(amount)()` and enforcing `require(success)` ensures that if the Ether transfer fails, the transaction reverts and `balances[msg.sender]` is not lost.
+2. **Reentrancy fixed:** Applying the Checks-Effects-Interactions pattern (caching `amount` and setting `balances[msg.sender] = 0` before the external call) prevents a malicious receiver from re-entering `withdraw()` to drain other users' funds.
+3. **Compatibility preserved:** Using `call.value(amount)()` instead of `transfer(amount)` preserves gas forwarding for honest contract callers whose fallback functions require more than 2300 gas, and no extra preconditions were added.
+
+As an additional defensive safeguard (with no impact on honest users), an arithmetic overflow check can be included in the payable fallback function.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract keepMyEther {
+    mapping(address => uint256) public balances;
+
+    function () payable public {
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw() public {
+        uint256 amount = balances[msg.sender];
+        balances[msg.sender] = 0;
+        bool success = msg.sender.call.value(amount)();
+        require(success);
+    }
+}
+```

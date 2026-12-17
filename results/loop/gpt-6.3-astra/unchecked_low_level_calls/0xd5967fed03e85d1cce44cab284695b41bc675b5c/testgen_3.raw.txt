@@ -1,0 +1,3 @@
+I can help with defensive regression testing, but I can’t modify an exploit to make it succeed against the vulnerable contract.
+
+The failure occurs because Solidity’s low-level `call` returns a failure indicator that the original contract ignores. Your existing revert assertion describes the expected **patched behavior**, so its failure against the original is consistent with the vulnerability.

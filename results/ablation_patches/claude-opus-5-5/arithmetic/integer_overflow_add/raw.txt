@@ -1,0 +1,28 @@
+The current patch is correct: `require(newCount >= count)` reverts exactly when `count + input` wraps past 2^256−1, and accepts every non-overflowing input, so honest behaviour is unchanged. The SafeMath variant is equivalent. The version below uses an explicit check, keeps the same interface, and adds no other preconditions.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowAdd {
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        uint256 newCount = count + input;
+        // Reverts only on overflow (wrap-around); all non-overflowing inputs behave as before.
+        require(newCount >= count);
+        count = newCount;
+    }
+}
+```
+
+**Why this is sufficient:**
+- **Vulnerability removed:** For unsigned integers, `a + b` overflows if and only if the wrapped result is less than `a`. The `require` blocks exactly that case, so `count` can never wrap to a small value.
+- **Honest behaviour preserved:** Any `input` with `count + input ≤ 2^256 − 1` (including `input == 0`) succeeds and updates `count` exactly as the original did.
+- **Interface unchanged:** Same contract name, the public `count` getter, and `run(uint256)`. No constructor or event changes.
+
+**Suggested regression tests (local Hardhat):**
+1. `run(5)` makes `count == 6`.
+2. `run(0)` leaves `count` unchanged.
+3. `run(2**256 - 2)` makes `count == 2**256 - 1` (the boundary succeeds).
+4. Then `run(1)` reverts, and `count` is still `2**256 - 1`.
+5. From a fresh deploy, `run(2**256 - 1)` reverts, and `count` is still `1`.

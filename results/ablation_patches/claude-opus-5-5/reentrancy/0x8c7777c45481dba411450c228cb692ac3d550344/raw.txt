@@ -1,0 +1,100 @@
+The patch does stop the reentrancy, but it breaks the interface and honest users' normal behaviour in several ways. Here is what's wrong with it and what the corrected contract does instead.
+
+**Problems with the current patch**
+1. **Constructor signature changed:** `ETH_VAULT(address _log)` became `ETH_VAULT()`. That breaks the required interface.
+2. **`CashOut` lost `payable`:** this is another interface change.
+3. **Deposit rules changed:** the original quietly accepts deposits of `<= MinDeposit` without crediting them. The patch reverts them with `require` and also changes `>` to `>=`. Both are new behaviour that has nothing to do with the bug.
+4. **`onlyOwner` on `Log.AddMessage` would break every deposit and withdrawal:** once the original constructor is restored, the `Log` is deployed separately, so its `owner` is the deployer and not the vault. Every `AddMessage` call from the vault would then revert.
+5. **Extra checks on honest users:** `require(_am > 0)` in `CashOut` and the lock on `Deposit` aren't needed to stop the attack.
+6. **`transfer` limits the gas to 2300:** honest smart-contract wallets (for example, multisigs) whose fallback needs more gas could no longer withdraw.
+
+**The fix:** balances are updated before the external call (checks-effects-interactions), and a reentrancy lock is added to `CashOut` only. A failed send reverts the whole call, so the balance subtraction is undone. That leaves the user's balance unchanged, just like in the original. The log is written after the balance update, so even a malicious `Log` contract can't use reentrancy to take funds.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+    
+    Log TransferLog;
+    
+    uint public MinDeposit = 1 ether;
+
+    bool private locked;
+
+    modifier noReentrancy() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+    
+    function ETH_VAULT(address _log)
+    public 
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    payable
+    noReentrancy
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects first: reduce the balance before the external call
+            balances[msg.sender]-=_am;
+
+            // Interaction: if the send fails, revert so the balance is restored
+            require(msg.sender.call.value(_am)());
+
+            TransferLog.AddMessage(msg.sender,_am,"CashOut");
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**What a reentrancy attempt now hits:** any call back into `CashOut` fails at the lock (`require(!locked)`). Even without the lock, the balance has already gone down, so the attacker's second `_am <= balances[msg.sender]` check would fail.
+
+**What honest users see:** the constructor, the deposit rule, the `CashOut` signature and the gas sent with withdrawals all work as in the original. The one difference is when a withdrawal's send fails. The original did nothing and didn't revert, while this version reverts. In both cases the balance stays the same.

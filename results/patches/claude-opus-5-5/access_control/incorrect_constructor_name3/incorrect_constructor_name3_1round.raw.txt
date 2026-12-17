@@ -1,0 +1,46 @@
+## Vulnerability: Incorrect Constructor Name
+
+The function `Constructor()` (capital "C") is **not** a constructor. It is an ordinary **public function** that anyone can call at any time. An attacker can:
+
+1. Call `Constructor()` and become `owner`.
+2. Call `withdraw()` and drain the contract's balance.
+
+In Solidity ≥ 0.4.22, constructors must be declared with the `constructor` keyword. Older versions required a function with exactly the same name as the contract.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Proper constructor: runs only once, at deployment
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Explicit visibility for the fallback function
+    function () external payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+## Changes
+
+| Issue | Fix |
+|---|---|
+| `function Constructor()` was a public function anyone could call to take ownership | Replaced with the `constructor()` keyword, so it runs only once at deployment |
+| Fallback function had no visibility (compiler warning) | Declared as `external payable` |
+| `this.balance` is deprecated | Replaced with `address(this).balance` |

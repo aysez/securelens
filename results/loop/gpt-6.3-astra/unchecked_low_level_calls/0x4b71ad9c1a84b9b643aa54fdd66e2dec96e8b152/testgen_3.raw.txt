@@ -1,0 +1,10 @@
+```solidity
+// I can help validate the defensive patch, but I can't modify
+// the attacker contract to demonstrate a successful exploit.
+```
+
+```javascript
+// The existing regression test correctly specifies the secure behavior.
+// Its failure on the original contract is expected.
+// A successful repair should make both existing tests pass.
+```

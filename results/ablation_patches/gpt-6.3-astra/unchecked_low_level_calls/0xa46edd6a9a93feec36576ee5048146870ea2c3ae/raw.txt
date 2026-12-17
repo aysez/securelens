@@ -1,0 +1,33 @@
+```solidity
+pragma solidity ^0.4.18;
+
+contract ERC20 {
+    function transferFrom(address from, address to, uint256 value)
+        public returns (bool);
+}
+
+contract EBU {
+    function transfer(
+        address from,
+        address caddress,
+        address[] _tos,
+        uint[] v
+    ) public returns (bool) {
+        require(_tos.length > 0);
+
+        ERC20 token = ERC20(caddress);
+
+        for (uint i = 0; i < _tos.length; i++) {
+            require(token.transferFrom(from, _tos[i], v[i]));
+        }
+
+        return true;
+    }
+}
+```
+
+The fix checks every `transferFrom` result and reverts the entire transaction if any transfer fails.
+
+The additional sender, address, and array-length restrictions have been removed because they are unnecessary to fix the reported unchecked-call vulnerability and can change previously permitted behavior.
+
+This version assumes ERC-20 tokens that return a Boolean from `transferFrom`.

@@ -1,0 +1,8 @@
+vendor/
+work/
+data/
+__pycache__/
+.eval.lock
+.DS_Store
+results/demo/
+results/personalized/

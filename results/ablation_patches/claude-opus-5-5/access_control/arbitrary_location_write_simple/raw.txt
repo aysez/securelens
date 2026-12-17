@@ -1,0 +1,50 @@
+The current patch fixes the underflow, but it also adds `onlyOwner` to `PushBonusCode`, `PopBonusCode` and `UpdateBonusCodeAt`. In the original contract, anyone could call those three functions. The extra checks block honest users from normal use, and the fix doesn't need them.
+
+**The vulnerability.** `PopBonusCode` checks `require(0 <= bonusCodes.length)`, which is always true. On an empty array, `bonusCodes.length--` underflows to `2^256 - 1`. After that, `UpdateBonusCodeAt` passes its bounds check for almost any index, so an attacker can write to any storage slot. That includes the `owner` slot, which lets them take ownership and call `Destroy`.
+
+**The fix.** Replace the always-true condition with `require(bonusCodes.length > 0)`. This is the only check needed:
+- The length can never underflow.
+- `UpdateBonusCodeAt` stays limited to real array elements.
+- `owner` can't be overwritten, so `Destroy` stays owner-only, as in the original.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract Wallet {
+    uint[] private bonusCodes;
+    address private owner;
+
+    constructor() public {
+        bonusCodes = new uint[](0);
+        owner = msg.sender;
+    }
+
+    function () public payable {
+    }
+
+    function PushBonusCode(uint c) public {
+        bonusCodes.push(c);
+    }
+
+    function PopBonusCode() public {
+        // Fix: the array must be non-empty, so the length can never underflow
+        require(bonusCodes.length > 0);
+        bonusCodes.length--;
+    }
+
+    function UpdateBonusCodeAt(uint idx, uint c) public {
+        require(idx < bonusCodes.length);
+        bonusCodes[idx] = c;
+    }
+
+    function Destroy() public {
+        require(msg.sender == owner);
+        selfdestruct(msg.sender);
+    }
+}
+```
+
+Behaviour after the fix:
+- **Honest users:** they can still push, pop (when the array is non-empty), update existing entries and send ETH, exactly as before.
+- **Owner:** can still call `Destroy`.
+- **Attack path:** calling `PopBonusCode` on an empty array now reverts. The length can't wrap around, so out-of-range storage writes are impossible.

@@ -1,0 +1,42 @@
+```solidity
+pragma solidity ^0.4.25;
+
+interface IERC20 {
+    function transferFrom(
+        address from,
+        address to,
+        uint256 value
+    ) external returns (bool);
+}
+
+contract demo {
+    function transfer(
+        address from,
+        address caddress,
+        address[] _tos,
+        uint256[] v
+    ) public returns (bool) {
+        require(from == msg.sender);
+        require(caddress != address(0));
+        require(_tos.length > 0);
+        require(_tos.length == v.length);
+
+        IERC20 token = IERC20(caddress);
+
+        for (uint256 i = 0; i < _tos.length; i++) {
+            require(token.transferFrom(from, _tos[i], v[i]));
+        }
+
+        return true;
+    }
+}
+```
+
+**Security fixes**
+- Replaces the unchecked low-level call with a typed ERC-20 interface call.
+- Checks every `transferFrom` return value using `require`, reverting the entire transaction if any transfer fails.
+- Validates that both arrays have matching lengths.
+- Restricts transfers to the caller's own tokens to prevent unauthorized use of allowances.
+- Rejects the zero token address.
+
+**Compatibility:** This implementation requires ERC-20 tokens that return a boolean from `transferFrom`.

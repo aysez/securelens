@@ -1,0 +1,111 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log public TransferLog;
+
+    function ETH_VAULT()
+    public
+    {
+        // The vault deploys its own Log contract, so only this vault can write to it.
+        // An arbitrary external _log address is no longer accepted.
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value > MinDeposit);
+
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call (Checks-Effects-Interactions)
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure,
+        // so the whole transaction (including the balance update) is undone if it fails
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log()
+    public
+    {
+        // The deploying ETH_VAULT becomes the only authorized writer
+        owner = msg.sender;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+# What Changed
+
+## 1. Reentrancy in `CashOut`
+**Problem:** The original code sent ether with `msg.sender.call.value(_am)()` and only then subtracted the balance. `call.value` forwards all remaining gas, so a malicious fallback function could call `CashOut` again while its balance was still unchanged. That let an attacker drain the vault.
+
+**Fix:**
+- The contract now follows **Checks-Effects-Interactions**. The balance is subtracted *before* any ether is sent.
+- `call.value()` is replaced with `transfer()`. It forwards only 2300 gas, so the receiver cannot re-enter. It also reverts automatically if the transfer fails, which undoes the balance change.
+- The `payable` modifier was removed from `CashOut`. A withdrawal function has no reason to accept ether.
+- Silent `if` checks are now `require` statements. Invalid calls revert instead of quietly doing nothing.
+
+## 2. User-controlled array length in `Log`
+**Problem:** `AddMessage` was `public` with no access control. Anyone could call it directly and grow `History` without limit, and could also write fake "Deposit" and "CashOut" entries.
+
+**Fix:**
+- `Log` now records an `owner` when it is created, and `AddMessage` has an `onlyOwner` modifier.
+- `ETH_VAULT` deploys its own `Log` in its constructor, so the vault is the only contract allowed to write entries.
+
+## 3. Bonus: honeypot pattern removed
+The original constructor accepted any `_log` address. This is a well-known honeypot technique. The deployer passes in a hidden contract that has an `AddMessage` function but reverts on `"CashOut"`, so victims can deposit but never withdraw. Because the vault now creates its own `Log` internally, that attack is no longer possible.

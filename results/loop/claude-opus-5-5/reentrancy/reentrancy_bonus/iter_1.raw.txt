@@ -1,0 +1,43 @@
+The previous patch failed to compile because it changed the public interface. It removed the `address recipient` parameter from `withdrawReward` and `getFirstWithdrawalBonus`, but the tests and the attacker contract still call them with that argument. The fix below keeps the original signatures and removes the reentrancy by updating state before the external call (checks-effects-interactions).
+
+```solidity
+/*
+ * @source: https://consensys.github.io/smart-contract-best-practices/known_attacks/
+ * @author: consensys
+ * Fixed: state is updated before any external call (checks-effects-interactions).
+ */
+
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus{
+
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+
+    function withdrawReward(address recipient) public {
+        uint amountToWithdraw = rewardsForA[recipient];
+        // Effects before interaction
+        rewardsForA[recipient] = 0;
+        // Interaction last
+        require(recipient.call.value(amountToWithdraw)());
+    }
+
+    function getFirstWithdrawalBonus(address recipient) public {
+        // Checks
+        require(!claimedBonus[recipient]); // Each recipient may claim the bonus only once
+
+        // Effects: mark the bonus as claimed BEFORE the external call
+        claimedBonus[recipient] = true;
+        rewardsForA[recipient] += 100;
+
+        // Interaction
+        withdrawReward(recipient);
+    }
+}
+```
+
+**Why this works:**
+- **Exploit blocked:** `claimedBonus[recipient]` is set to `true` before any ether is sent. When the attacker's fallback re-enters `getFirstWithdrawalBonus`, the `require(!claimedBonus[recipient])` check fails. That inner call reverts, so the low-level call returns `false` and the outer `require` reverts the whole attack. The attacker cannot get more than one 100 wei bonus, so the exploit assertions fail.
+- **Functional check passes:** An honest call `getFirstWithdrawalBonus(user.address)` sets the flag, credits 100 wei and sends it to the user's address. The user's balance increases by exactly 100 wei.
+- **Interface unchanged:** The contract name, function signatures and parameters match the original. No new preconditions were added; only the order of the state updates changed. I also replaced the `(bool success, ) = ...` tuple form with `require(recipient.call.value(...)())`, which is the idiomatic, reliably compiling form for Solidity 0.4.x.

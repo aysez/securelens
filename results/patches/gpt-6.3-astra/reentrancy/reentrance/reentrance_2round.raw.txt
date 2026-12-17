@@ -1,0 +1,37 @@
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+    mapping(address => uint) public balances;
+
+    function donate(address _to) public payable {
+        balances[_to] += msg.value;
+    }
+
+    function balanceOf(address _who) public view returns (uint balance) {
+        return balances[_who];
+    }
+
+    function withdraw(uint _amount) public {
+        // Checks
+        require(balances[msg.sender] >= _amount);
+
+        // Effects
+        balances[msg.sender] -= _amount;
+
+        // Interactions
+        require(msg.sender.call.value(_amount)());
+    }
+
+    function() public payable {}
+}
+```
+
+**Fix:** The contract follows the Checks-Effects-Interactions pattern to prevent reentrancy.
+
+- Validates the caller's balance before withdrawal.
+- Deducts the withdrawal amount before making the external call.
+- Reverts the transaction and restores the balance if the transfer fails.
+
+The original Solidity version and public function signatures are preserved.

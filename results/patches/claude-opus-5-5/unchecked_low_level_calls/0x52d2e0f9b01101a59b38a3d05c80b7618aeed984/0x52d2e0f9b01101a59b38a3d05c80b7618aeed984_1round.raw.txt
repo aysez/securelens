@@ -1,0 +1,57 @@
+**Vulnerabilities found:**
+
+1. **Unchecked low-level call:** `addr.call.value(0 wei)()` ignores the boolean return value, so failures pass silently.
+2. **Unchecked token transfer:** the return value of `tc.transfer(...)` is ignored.
+3. **Missing access control:** anyone can call `withdrawEther`, `withdrawTokens` and `getTokens`. The funds always go to `owner`, but an attacker can still trigger withdrawals at arbitrary times. They can also use the contract to make arbitrary external calls in an unbounded loop, which is a griefing and gas-abuse vector.
+
+**Fixed contract:**
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Token {
+    function transfer(address _to, uint _value) public returns (bool success);
+    function balanceOf(address _owner) public constant returns (uint balance);
+}
+
+contract EtherGet {
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function EtherGet() public {
+        owner = msg.sender;
+    }
+
+    function withdrawTokens(address tokenContract) public onlyOwner {
+        require(tokenContract != address(0));
+        Token tc = Token(tokenContract);
+        uint256 balance = tc.balanceOf(this);
+        require(tc.transfer(owner, balance));   // check return value
+    }
+
+    function withdrawEther() public onlyOwner {
+        owner.transfer(this.balance);           // reverts on failure
+    }
+
+    function getTokens(uint num, address addr) public onlyOwner {
+        require(addr != address(0));
+        for (uint i = 0; i < num; i++) {
+            require(addr.call.value(0 wei)());  // check return value
+        }
+    }
+
+    function () public payable {}
+}
+```
+
+**Summary of changes:**
+- Added an `onlyOwner` modifier and applied it to every function that moves funds or makes external calls. This resolves the "sends eth to arbitrary user" warnings.
+- Wrapped `addr.call.value(0)()` in `require(...)` so a failed call reverts instead of being silently ignored.
+- Wrapped `tc.transfer(...)` in `require(...)` so a failed token transfer reverts.
+- Added zero-address checks, explicit `public` visibility, and a payable fallback so the contract can receive ether.
+
+Some ERC20 tokens, such as USDT, don't return a `bool` from `transfer`. If you need to support those, use a SafeERC20-style wrapper instead of `require(tc.transfer(...))`.

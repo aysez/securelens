@@ -1,0 +1,115 @@
+# Fixed ETH_FUND contract: reentrancy removed, original interface restored
+
+## Problems with the current patch
+
+The patch stops the reentrancy, but it breaks honest use and changes the interface:
+
+1. **`Log.AddMessage` is now `onlyOwner`.** `ETH_FUND` takes an already-deployed `Log` address. Unless someone calls the new `transferOwnership` first, every `Deposit` and `CashOut` reverts. The patch also adds two public members to `Log` (`owner` and `transferOwnership`), which changes the interface.
+2. **`transfer()` replaced `call.value()`.** `transfer()` only forwards 2300 gas. Honest users behind contract wallets or multisigs whose fallback needs more gas can no longer withdraw.
+3. **`if` became `require`.** The original silently did nothing when a condition failed. The patch reverts instead, which is a new precondition and changes observable behaviour.
+4. **`payable` was removed from `CashOut`.** This changes the function's ABI state mutability.
+5. **`nonReentrant` was added to `Deposit`.** That function was never the attack vector, so this lock is unnecessary.
+
+## The fix
+
+The original bug was that the balance was reduced *after* the external call. Moving the deduction before the call (checks-effects-interactions) is enough. Any re-entrant `CashOut` then sees the already-reduced balance and can only withdraw funds the caller really owns. If the call fails, the deduction is rolled back, which keeps the original "no-op on failure" semantics.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_FUND
+{
+    mapping (address => uint) public balances;
+    
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+    
+    uint lastBlock;
+    
+    function ETH_FUND(address _log)
+    public 
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+            lastBlock = block.number;
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    payable
+    {
+        if(_am<=balances[msg.sender]&&block.number>lastBlock)
+        {
+            // Effects before interaction: deduct balance first so any
+            // re-entrant call sees the already-reduced balance.
+            balances[msg.sender]-=_am;
+
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                // Transfer failed: restore balance (same net effect as the
+                // original, where a failed call left the balance untouched).
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Why this works
+
+**Attack is blocked.**
+- During the external call, `balances[attacker]` has already been reduced by `_am`.
+- A nested `CashOut(_am)` therefore fails the `_am <= balances[msg.sender]` check, or at most withdraws the attacker's own remaining balance.
+- There is no unsigned underflow, and the contract cannot be drained beyond what was deposited.
+- If a nested call makes the outer call revert, the outer `call` returns `false`, and the deduction is restored without any double payout.
+
+**Honest behaviour is unchanged.**
+- The public interface is identical to the original. `Log` is exactly as it was and needs no ownership setup.
+- Full-gas `call` still supports contract wallets.
+- Failed conditions remain no-ops rather than reverts.
+- `Deposit` is untouched.
+- No new `require` or modifier checks were added.

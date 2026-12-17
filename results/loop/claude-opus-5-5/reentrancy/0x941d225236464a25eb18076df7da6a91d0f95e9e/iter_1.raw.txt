@@ -1,0 +1,102 @@
+The exploit is blocked, but the functional check fails because of the patched `Log` contract, not because of the reentrancy fix.
+
+**Why the functional check failed.** The patch added an `onlyOwner` check to `Log.AddMessage`. The test deploys `Log` from the user's account and never calls `transferOwnership`. So when `ETH_FUND.Deposit()` calls `TransferLog.AddMessage(...)`, `msg.sender` is the fund contract rather than the owner, and the call reverts. That breaks `Deposit` for everyone. The patch also changed `Log`'s public interface by adding `owner` and `transferOwnership`. The fix is to restore `Log` exactly as it was.
+
+**How the reentrancy is fixed.** `CashOut` now follows checks, then effects, then interactions:
+
+1. The balance is deducted **before** the external call.
+2. Any reentrant `CashOut` call then sees the reduced balance, fails the `if` check and sends nothing.
+3. If the transfer fails, the deduction is rolled back. This matches the original behaviour, where a failed send changed nothing.
+
+The rest of the original behaviour is kept unchanged:
+- `CashOut` still uses `if` rather than `require`, so no new preconditions are added.
+- `CashOut` stays `payable`.
+- `call.value` is still used, so the transfer works for both regular accounts and contracts.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_FUND
+{
+    mapping (address => uint) public balances;
+    
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+    
+    uint lastBlock;
+    
+    function ETH_FUND(address _log)
+    public 
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+            lastBlock = block.number;
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    payable
+    {
+        if(_am<=balances[msg.sender]&&block.number>lastBlock)
+        {
+            // Effects: update state BEFORE the external call
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                // send failed: restore balance (same outcome as original on failure)
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Expected test results:**
+- **Functional check:** should pass. The deposit is logged normally. After a new block is mined, `CashOut(2 ether)` sets the balance to 0 and sends exactly 2 ETH to the user.
+- **Exploit:** should still fail. The attacker's first `CashOut` deducts its 2 ETH before sending, so every reentrant call fails the balance check and does nothing. The attacker ends with exactly its 2 ETH stake, which is not greater than `stake`, so the assertion fails as intended.

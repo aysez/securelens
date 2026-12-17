@@ -1,0 +1,31 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract NameRegistrar {
+    bool public unlocked = false;
+
+    struct NameRecord {
+        bytes32 name;
+        address mappedAddress;
+    }
+
+    mapping(address => NameRecord) public registeredNameRecord;
+    mapping(bytes32 => address) public resolve;
+
+    function register(bytes32 _name, address _mappedAddress) public {
+        require(unlocked);
+
+        NameRecord memory newRecord = NameRecord({
+            name: _name,
+            mappedAddress: _mappedAddress
+        });
+
+        resolve[_name] = _mappedAddress;
+        registeredNameRecord[msg.sender] = newRecord;
+    }
+}
+```
+
+The supplied patch is already correct. Explicitly allocating `newRecord` in memory eliminates the uninitialized storage vulnerability, and checking `unlocked` before writing state preserves the intended access restriction.
+
+**Important limitation:** The original contract initializes `unlocked` to `false` and provides no legitimate way to unlock it. Consequently, registrations remain disabled after the fix. Enabling registration would require changing the original locking policy or adding an unlocking mechanism. Neither is justified under the stated interface and behavior constraints.

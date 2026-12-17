@@ -1,0 +1,47 @@
+## Vulnerability: Denial of Service (block gas limit)
+
+`listAddresses = new address[](0);` looks cheap, but in Solidity 0.4.x it zeroes every storage slot of the old array, so the gas cost grows with the array's length. Each call adds 350 entries until the length reaches at least 1500, ending at 1750. Clearing that many slots in one transaction can exceed the block gas limit. When that happens, the reset branch always reverts and the contract is permanently stuck. Setting `listAddresses.length = 0` has the same problem.
+
+## Fix
+
+Keep a separate counter of logical elements. Resetting the counter costs constant gas, and existing storage slots get overwritten on later calls instead of being deleted.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosOneFunc {
+
+    address[] listAddresses;
+    uint256 numElements = 0;
+
+    function ifillArray() public returns (bool) {
+        if (numElements < 1500) {
+            for (uint256 i = 0; i < 350; i++) {
+                if (numElements == listAddresses.length) {
+                    listAddresses.length += 1;   // grow only when needed
+                }
+                listAddresses[numElements] = msg.sender;
+                numElements++;
+            }
+            return true;
+        } else {
+            numElements = 0;   // O(1) reset, no storage clearing
+            return false;
+        }
+    }
+
+    function getLength() public view returns (uint256) {
+        return numElements;
+    }
+
+    function getElement(uint256 index) public view returns (address) {
+        require(index < numElements);
+        return listAddresses[index];
+    }
+}
+```
+
+## Key changes
+1. **O(1) reset:** `numElements = 0` replaces deleting the whole array, so the reset cost no longer grows with the data.
+2. **Slot reuse:** the array only grows when `numElements` reaches its physical length. Otherwise old slots are overwritten, which is also cheaper than writing new ones.
+3. **Safe reads:** `numElements` is the logical length. Code that reads the data should check it, as `getElement` does, rather than relying on `listAddresses.length`.

@@ -1,0 +1,68 @@
+## Review of the current patch
+
+The current patch does stop the reentrancy, but it breaks the task's constraints in three ways:
+
+1. **Public interface changed.** `withdrawReward(address)` and `getFirstWithdrawalBonus(address)` became parameterless functions, so the function selectors differ. Existing callers and tests that pass a `recipient` will fail.
+2. **New precondition added.** `require(amountToWithdraw > 0)` makes `withdrawReward` revert when the balance is zero. The original succeeded as a no-op in that case.
+3. **The `msg.sender` restriction isn't needed.** In the original, `withdrawReward(recipient)` always pays `recipient` itself, so a third party can't redirect anyone's funds. Restricting it to `msg.sender` only changes behaviour for honest users.
+
+## The fix
+
+The root cause is that `claimedBonus[recipient] = true` is written after the external call. A malicious recipient can re-enter `getFirstWithdrawalBonus` from its fallback while `claimedBonus` is still `false`, and collect the bonus repeatedly. The fix has two parts:
+
+- **Checks-Effects-Interactions:** set `claimedBonus` and zero `rewardsForA` before the external call. This alone defeats the attack, because a re-entrant call now fails the `!claimedBonus` check.
+- **Reentrancy guard:** added as defence in depth. It only rejects nested re-entrant calls. Honest top-level calls behave exactly as before.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+
+    bool private locked;
+
+    // Only blocks nested (re-entrant) calls; normal top-level calls are unaffected
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    // Allows the contract to hold ETH so rewards can actually be paid out
+    function () public payable {}
+
+    function withdrawReward(address recipient) public nonReentrant {
+        _withdrawReward(recipient);
+    }
+
+    function getFirstWithdrawalBonus(address recipient) public nonReentrant {
+        // Checks
+        require(!claimedBonus[recipient]); // Each recipient should only be able to claim the bonus once
+
+        // Effects: mark the bonus as claimed BEFORE any external interaction
+        claimedBonus[recipient] = true;
+        rewardsForA[recipient] += 100;
+
+        // Interaction
+        _withdrawReward(recipient);
+    }
+
+    function _withdrawReward(address recipient) private {
+        uint amountToWithdraw = rewardsForA[recipient];
+        // Effects before interaction
+        rewardsForA[recipient] = 0;
+        // Interaction last; revert (restoring state) on failure, as in the original
+        require(recipient.call.value(amountToWithdraw)());
+    }
+}
+```
+
+## What changed compared with the original
+
+- **Signatures and behaviour preserved.** `withdrawReward(address)` and `getFirstWithdrawalBonus(address)` keep their original signatures. Anyone may trigger a payout, but it always goes to `recipient`. A zero-balance withdrawal is still a successful no-op.
+- **Call syntax fixed for 0.4.24.** The original's `(bool success, ) = ...call...("")` destructuring doesn't compile under Solidity 0.4.24, where `.call` returns only a `bool`. It is replaced with the equivalent `require(recipient.call.value(amount)())`.
+- **Payable fallback kept.** It lets the contract be funded on the test network so honest bonus claims can actually pay out. It adds no preconditions to existing functions.

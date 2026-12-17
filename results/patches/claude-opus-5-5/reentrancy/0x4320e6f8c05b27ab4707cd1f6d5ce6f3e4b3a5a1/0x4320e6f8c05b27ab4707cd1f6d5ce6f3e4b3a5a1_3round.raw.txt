@@ -1,0 +1,184 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ACCURAL_DEPOSIT
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log;
+
+    address public owner;
+
+    bool public intitalized;
+
+    // Simple reentrancy lock
+    bool private locked;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier notInitialized() {
+        require(!intitalized);
+        _;
+    }
+
+    modifier noReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function ACCURAL_DEPOSIT() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+        public
+        onlyOwner
+        notInitialized
+    {
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+        onlyOwner
+        notInitialized
+    {
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+        public
+        onlyOwner
+        notInitialized
+    {
+        require(address(Log) != address(0));
+        intitalized = true;
+    }
+
+    function Deposit()
+        public
+        payable
+        noReentrant
+    {
+        require(intitalized);
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        noReentrant
+    {
+        require(intitalized);
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public writer;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyWriter() {
+        require(msg.sender == writer);
+        _;
+    }
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    // Owner authorizes the deposit contract as the only writer
+    function SetWriter(address _writer)
+        public
+        onlyOwner
+    {
+        require(_writer != address(0));
+        writer = _writer;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+        onlyWriter
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+# What Changed and Why
+
+**1. Reentrancy in `Collect`**
+- **Problem:** The contract sent Ether with `msg.sender.call.value(_am)()` and only reduced the balance afterward. A malicious contract could re-enter `Collect` from its fallback function and withdraw the same balance many times.
+- **Fix:**
+  - The code now follows Checks-Effects-Interactions. The balance is reduced before any Ether is sent.
+  - It uses `transfer()`, which forwards only 2300 gas and reverts if the transfer fails.
+  - A `noReentrant` mutex is added to both `Collect` and `Deposit`. This also blocks the cross-function reentrancy that Slither flagged through `balances`.
+- **Other change:** `Collect` is no longer `payable`, because it should never receive Ether.
+
+**2. Unprotected initialization (honeypot pattern)**
+- **Problem:** Anyone could call `SetLogFile`, `SetMinSum` and `Initialized`. An attacker could front-run initialization, or the deployer could point `Log` at a malicious contract that reverts on `"Collect"`. That second case is a known honeypot trick that traps depositors' funds.
+- **Fix:**
+  - These functions are now `onlyOwner` and can only run before initialization.
+  - `Initialized()` requires that a log contract has been set.
+  - Deposits and withdrawals only work after initialization.
+
+**3. User-controlled array growth in `LogFile`**
+- **Problem:** Anyone could call `AddMessage` and grow `History` without limit, which pollutes storage.
+- **Fix:** Only an authorized `writer` can call `AddMessage`. The owner sets the writer to the `ACCURAL_DEPOSIT` contract address.
+
+# Deployment Order
+1. Deploy `LogFile`.
+2. Deploy `ACCURAL_DEPOSIT`.
+3. Call `LogFile.SetWriter(<ACCURAL_DEPOSIT address>)`.
+4. Call `ACCURAL_DEPOSIT.SetLogFile(<LogFile address>)`.
+5. Optionally call `ACCURAL_DEPOSIT.SetMinSum(...)`.
+6. Call `ACCURAL_DEPOSIT.Initialized()`.

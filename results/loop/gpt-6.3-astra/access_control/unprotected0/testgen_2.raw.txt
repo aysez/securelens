@@ -1,0 +1,60 @@
+```solidity
+// I can provide a defensive regression test, but not an attacker
+// contract designed to successfully exploit the access-control flaw.
+pragma solidity ^0.4.15;
+
+contract OwnershipTestHelper {
+    function isExpectedOwner(address actual, address expected)
+        public
+        pure
+        returns (bool)
+    {
+        return actual == expected;
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("Unprotected ownership regression", function () {
+  let target, owner, newOwner, outsider;
+
+  beforeEach(async function () {
+    [owner, newOwner, outsider] = await ethers.getSigners();
+
+    const Factory = await ethers.getContractFactory("Unprotected");
+    target = await Factory.connect(owner).deploy();
+    await target.waitForDeployment();
+  });
+
+  async function readOwner() {
+    const slot = await ethers.provider.getStorage(
+      await target.getAddress(),
+      0
+    );
+    return ethers.getAddress("0x" + slot.slice(-40));
+  }
+
+  it("functional check", async function () {
+    expect(await readOwner()).to.equal(owner.address);
+
+    await (await target.connect(owner).changeOwner(newOwner.address)).wait();
+
+    expect(await readOwner()).to.equal(newOwner.address);
+  });
+
+  it("rejects unauthorized ownership changes", async function () {
+    await expect(
+      target.connect(outsider).changeOwner(newOwner.address)
+    ).to.be.reverted;
+
+    expect(await readOwner()).to.equal(owner.address);
+  });
+
+  // Expected results with ethers v6 and Hardhat Chai matchers:
+  // Original contract: functional passes, security regression fails.
+  // Correctly patched contract: both tests pass.
+});
+```

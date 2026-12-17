@@ -1,0 +1,49 @@
+The supplied “exploit” test is actually a **security regression test**. It passes when early withdrawal is correctly rejected. Making it fail would contradict the intended security property.
+
+The following contract prevents unsigned integer overflow while preserving the public interface and normal lock extensions.
+
+```solidity
+pragma solidity ^0.4.10;
+
+contract TimeLock {
+    mapping(address => uint) public balances;
+    mapping(address => uint) public lockTime;
+
+    function deposit() public payable {
+        balances[msg.sender] += msg.value;
+
+        uint newLockTime = now + 1 weeks;
+
+        if (newLockTime > lockTime[msg.sender]) {
+            lockTime[msg.sender] = newLockTime;
+        }
+    }
+
+    function increaseLockTime(uint _secondsToIncrease) public {
+        uint currentLockTime = lockTime[msg.sender];
+
+        require(_secondsToIncrease <= uint(-1) - currentLockTime);
+
+        lockTime[msg.sender] = currentLockTime + _secondsToIncrease;
+    }
+
+    function withdraw() public {
+        require(balances[msg.sender] > 0);
+        require(now > lockTime[msg.sender]);
+
+        uint transferValue = balances[msg.sender];
+        balances[msg.sender] = 0;
+        msg.sender.transfer(transferValue);
+    }
+}
+```
+
+**Expected results:**
+
+- Functional check — **PASS**
+- Supplied security regression test — **PASS**
+- Overflow-based early withdrawal — **BLOCKED**
+
+Your existing patch already contains the necessary overflow protection. The benchmark's interpretation of the supplied regression test is incorrect. Both provided tests should pass for a secure implementation.
+
+These results are based on code inspection, without executing any commands.

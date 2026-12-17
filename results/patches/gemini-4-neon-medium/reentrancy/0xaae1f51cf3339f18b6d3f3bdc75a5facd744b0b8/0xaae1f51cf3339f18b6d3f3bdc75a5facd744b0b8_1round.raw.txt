@@ -1,0 +1,92 @@
+Here is the fixed contract addressing both vulnerabilities:
+
+1. **Reentrancy in `DEP_BANK.Collect`**: Applied the Checks-Effects-Interactions pattern by deducting `balances[msg.sender]` before making external calls, and wrapped `msg.sender.call.value(_am)()` in `require(...)` so the state update and log entry revert if the transfer fails.
+2. **User-controlled array length in `LogFile`**: Replaced the dynamic `Message[] public History` array (and `History.push(LastMsg)`) with a `mapping (uint => Message) public History` and `HistoryCount` counter, preserving index-based lookup via `History(uint)` without manipulating dynamic array length.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract DEP_BANK
+{
+    mapping (address=>uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    function SetMinSum(uint _val)
+    public
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    {
+        if (balances[msg.sender] >= MinSum && balances[msg.sender] >= _am)
+        {
+            balances[msg.sender] -= _am;
+            Log.AddMessage(msg.sender, _am, "Collect");
+            require(msg.sender.call.value(_am)());
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    mapping (uint => Message) public History;
+    uint public HistoryCount;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        History[HistoryCount] = Message({
+            Sender: _adr,
+            Data: _data,
+            Val: _val,
+            Time: now
+        });
+        HistoryCount++;
+    }
+}
+```

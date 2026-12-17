@@ -1,0 +1,25 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.24;
+
+contract MyContract {
+
+address owner;
+
+function MyContract() public {
+owner = msg.sender;
+}
+
+function sendTo(address receiver, uint amount) public {
+
+require(tx.origin == owner);
+receiver.transfer(amount);
+}
+
+}"
+Errors:
+- MyContract.sendTo(address,uint256) (shared/access_control/mycontract.sol#18-22) sends eth to arbitrary user
+	Dangerous calls:
+	- receiver.transfer(amount) (shared/access_control/mycontract.sol#21)
+
+- MyContract.sendTo(address,uint256) (shared/access_control/mycontract.sol#18-22) uses tx.origin for authorization: require(bool)(tx.origin == owner) (shared/access_control/mycontract.sol#20)
+

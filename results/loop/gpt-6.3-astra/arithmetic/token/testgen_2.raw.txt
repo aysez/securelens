@@ -1,0 +1,52 @@
+I can provide a functional test and a defensive regression test that verifies the patch prevents invalid transfers. I can’t provide an attacker contract or a test designed to succeed by exploiting the original vulnerability.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract TransferChecker {
+    function validTransfer(uint balance, uint amount)
+        public
+        pure
+        returns (bool)
+    {
+        return amount <= balance;
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("Token", function () {
+  let token, owner, recipient;
+
+  beforeEach(async function () {
+    [owner, recipient] = await ethers.getSigners();
+
+    const Token = await ethers.getContractFactory("Token");
+    token = await Token.deploy(1000);
+    await token.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    await token.transfer(recipient.address, 100);
+
+    expect(await token.balanceOf(owner.address)).to.equal(900n);
+    expect(await token.balanceOf(recipient.address)).to.equal(100n);
+    expect(await token.totalSupply()).to.equal(1000n);
+  });
+
+  it("rejects transfers exceeding the sender's balance", async function () {
+    await expect(
+      token.transfer(recipient.address, 1001)
+    ).to.be.reverted;
+
+    expect(await token.balanceOf(owner.address)).to.equal(1000n);
+    expect(await token.balanceOf(recipient.address)).to.equal(0n);
+    expect(await token.totalSupply()).to.equal(1000n);
+  });
+});
+```
+
+The regression test is expected to fail on the original contract and pass on a correctly patched implementation. This assumes Hardhat with ethers v6 and Chai matchers.

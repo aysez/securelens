@@ -1,0 +1,53 @@
+The issue is that `withdraw` sends Ether with `call.value()` **before** it reduces the caller's balance. A malicious contract's fallback function can re-enter `withdraw` while its balance is still unchanged and drain the contract. The `balances[msg.sender] -= _amount` line can also underflow during re-entry, because Solidity 0.4.x has no built-in overflow checks.
+
+The fix below uses the **Checks-Effects-Interactions** pattern, adds a reentrancy guard, and adds overflow/underflow checks.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+    mapping(address => uint) public balances;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function donate(address _to) public payable {
+        // Overflow check (no SafeMath built-in in 0.4.x)
+        require(balances[_to] + msg.value >= balances[_to]);
+        balances[_to] += msg.value;
+    }
+
+    function balanceOf(address _who) public view returns (uint balance) {
+        return balances[_who];
+    }
+
+    function withdraw(uint _amount) public nonReentrant {
+        // Checks
+        require(balances[msg.sender] >= _amount);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _amount;
+
+        // Interactions: external call last; revert everything if it fails
+        require(msg.sender.call.value(_amount)());
+    }
+
+    function() public payable {}
+}
+```
+
+**What changed:**
+1. **State updated before the external call.** `balances[msg.sender] -= _amount` now runs before `msg.sender.call.value(_amount)()`. A re-entrant call sees the reduced balance, so it fails the check.
+2. **`nonReentrant` modifier.** A mutex blocks re-entry into `withdraw`. This is defense in depth on top of the reordering.
+3. **The call's result is checked.** `require(...)` reverts the whole transaction, including the balance deduction, if the transfer fails. Before, a failed call was silently ignored.
+4. **`if` replaced with `require`.** An invalid withdrawal now reverts explicitly instead of doing nothing.
+5. **Overflow protection in `donate`.** This guards against arithmetic overflow in pre-0.8 Solidity.
+
+**Alternative:** `msg.sender.transfer(_amount)` forwards only 2300 gas, which also blocks re-entry. However, it can break recipients that are smart contract wallets. Checks-Effects-Interactions with `call` is the more robust approach.

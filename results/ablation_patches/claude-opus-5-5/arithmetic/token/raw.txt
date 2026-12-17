@@ -1,0 +1,38 @@
+The patch fixes the underflow, but it also adds `require(_to != address(0))`. The original contract allowed transfers to `address(0)`, and that check is not needed to stop the attack. It breaks the requirement not to add new preconditions for honest users, so I removed it.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Token {
+
+    mapping(address => uint) balances;
+    uint public totalSupply;
+
+    function Token(uint _initialSupply) public {
+        balances[msg.sender] = totalSupply = _initialSupply;
+    }
+
+    function transfer(address _to, uint _value) public returns (bool) {
+        // Fix: the original check `balances[msg.sender] - _value >= 0` was always true
+        // for uint, so the subtraction could underflow. Compare before subtracting.
+        require(balances[msg.sender] >= _value);
+        // Defensive overflow guard on the recipient. Honest users can never hit it,
+        // because all balances together never exceed totalSupply.
+        require(balances[_to] + _value >= balances[_to]);
+
+        balances[msg.sender] -= _value;
+        balances[_to] += _value;
+        return true;
+    }
+
+    function balanceOf(address _owner) public constant returns (uint balance) {
+        return balances[_owner];
+    }
+}
+```
+
+**What changed and why:**
+- **Vulnerability fix:** `require(balances[msg.sender] >= _value)` replaces the check that could never fail. An attacker can no longer send more than they hold and wrap their balance around to a huge number.
+- **Removed `require(_to != address(0))`:** This was an extra restriction on honest users that the original allowed. Behaviour for valid transfers now matches the original, including transfers to `address(0)`.
+- **Kept the recipient overflow check:** Balances can never exceed `totalSupply`, so no legitimate transfer can trigger it. It is harmless.
+- **Interface unchanged:** The contract name, constructor parameter, `transfer`, `balanceOf`, and `totalSupply` are all the same. Writing `public` on the constructor matches the old default visibility in 0.4.x.

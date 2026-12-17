@@ -1,0 +1,42 @@
+I reviewed the patch and it already fixes the bug. The only change I'd make is to state the storage reasoning in comments. I haven't compiled or tested it.
+
+**The original bug (SWC-124, arbitrary storage write):** `map` was a dynamic array. Its elements are stored starting at `keccak256(slot_of_map)`, and `set()` let the caller grow the array to any length. An attacker could choose a `key` so that the element's storage location wrapped around to slot 0, which holds `owner`. That let them overwrite `owner` and then call `withdraw()`.
+
+**Why the patch works:**
+- **Mapping instead of array:** each entry lives at `keccak256(key . slot)`. No key can be chosen to land on slot 0, and there is no length to grow, so `owner` can't be overwritten.
+- **`owner` is set in the constructor:** in the original, `owner` was never set (it stayed `0x0`), so the only way to become owner was the overwrite attack. The constructor has no parameters, so the interface is unchanged.
+- **`onlyOwner` on `withdraw()`:** this is the same check as the original `require`. `set` and `get` have no new checks.
+
+**Behaviour change for honest users:** `set(key, value)` and `get(key)` still work the same way. The difference is that `get` on a key that was never set now returns `0` instead of reverting on an out-of-bounds index.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Map {
+    address public owner;
+    // A mapping places each entry at keccak256(key . slot), so no key can be
+    // chosen to reach slot 0 (owner). A dynamic array allowed that.
+    mapping(uint256 => uint256) private map;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function set(uint256 key, uint256 value) public {
+        map[key] = value;
+    }
+
+    function get(uint256 key) public view returns (uint256) {
+        return map[key];
+    }
+
+    function withdraw() public onlyOwner {
+        msg.sender.transfer(address(this).balance);
+    }
+}
+```

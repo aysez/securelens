@@ -1,0 +1,65 @@
+## Review of the current patch
+
+The current patch fixes the core issue: `creator` is now set in a real `constructor()` instead of a public `initWallet()` that anyone could call. It also reorders `withdraw` so the balance is updated before the transfer (checks-effects-interactions).
+
+However, it **removes the public function `initWallet()`**. That changes the contract's public interface, which the task does not allow. Any honest caller, such as a deployment script that calls `initWallet()` after deploying, would now fail because the function no longer exists.
+
+## Fix
+
+- Keep the `constructor` so `creator` is fixed at deployment.
+- Keep `initWallet()` in the interface, but make it safe:
+  - The deployer (the `creator`) can still call it, and it changes nothing.
+  - Anyone else calling it reverts, so the takeover is blocked.
+- Keep the reordered `withdraw`.
+
+`deposit`, `withdraw` and `migrateTo` have no new preconditions.
+
+```solidity
+pragma solidity ^0.4.24;
+
+/* User can pay in and withdraw Ether.
+   Fixed: creator is set once in the constructor and can no longer be hijacked
+   via initWallet().
+*/
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    // Real constructor: runs exactly once at deployment.
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    // Kept for interface compatibility. It can no longer reassign ownership:
+    // only the existing creator may call it, and it leaves creator unchanged.
+    function initWallet() public {
+        require(msg.sender == creator);
+        creator = msg.sender; // no-op for the legitimate creator
+    }
+
+    function deposit() public payable {
+        assert(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+        balances[msg.sender] -= amount;   // effect before interaction
+        msg.sender.transfer(amount);
+    }
+
+    // In an emergency the owner can migrate all funds to a different address.
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        to.transfer(address(this).balance);
+    }
+}
+```
+
+## Expected regression-test behaviour
+
+- **Attack:** a non-deployer calling `initWallet()` reverts. That account's later call to `migrateTo(attacker)` also reverts, so the funds stay in the contract.
+- **Honest deployer:** calling `initWallet()` succeeds and changes nothing. `migrateTo(to)` still works for the deployer.
+- **Honest users:** `deposit()` and `withdraw(amount)` work exactly as before, with the same preconditions. `withdraw` is now also safe against reentrancy.

@@ -1,0 +1,109 @@
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Private_Bank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log public TransferLog;
+
+    // The bank creates its own Log, so the logger is known and trusted,
+    // and only this bank can write to it.
+    function Private_Bank() public
+    {
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        // Reject deposits that are too small instead of silently keeping the Ether
+        require(msg.value >= MinDeposit);
+
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    address public owner;
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function Log() public
+    {
+        owner = msg.sender;   // the Private_Bank that deployed this Log
+    }
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time   = now;
+        LastMsg.Val    = _val;
+        LastMsg.Data   = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What changed
+
+**1. Reentrancy in `CashOut`**
+- **Problem:** The original code sent Ether with `msg.sender.call.value(_am)()` before lowering the balance. A malicious contract's fallback function could call `CashOut` again while its balance was still unchanged, and drain the bank.
+- **Fix:**
+  - The balance is now lowered first, and the Ether is sent last (the "checks-effects-interactions" pattern).
+  - `transfer()` only passes along 2300 gas and undoes the whole transaction if the send fails. If the transfer fails, the balance change is undone too.
+  - I removed `payable` from `CashOut`. Withdrawing shouldn't accept Ether.
+
+**2. Anyone could grow the `History` array in `Log`**
+- **Problem:** Anyone could call `AddMessage` with any data, which let them grow `History` without limit.
+- **Fix:** `AddMessage` now only accepts calls from `owner`. The bank creates the `Log` in its constructor, which makes the bank that owner. As a result, only real deposits and withdrawals get logged.
+
+**3. Untrusted log contract (a known honeypot pattern)**
+- **Problem:** The original constructor accepted any `_log` address. A deployer could pass in a contract that has an `AddMessage` function but behaves differently, for example by reverting on `"CashOut"` so that nobody else can withdraw.
+- **Fix:** Because the bank now creates its own `Log`, it's always running known code.
+
+**4. Small fix in `Deposit`**
+- **Problem:** Deposits at or below the minimum were kept by the contract but never added to the sender's balance, so that Ether was stuck.
+- **Fix:** Deposits below the minimum are now rejected with `require`. I also changed the check from `>` to `>=`, so a deposit of exactly 1 ether is now accepted.
