@@ -1,0 +1,53 @@
+The vulnerability is an **integer overflow** (SWC-101). In Solidity versions before 0.8.0, arithmetic does not check for overflow. If `sellerBalance + value` is larger than `2^256 - 1`, the sum silently wraps around to a small number, which corrupts the balance.
+
+There are also two smaller problems:
+- The function is declared to return `bool` but never returns anything, so it always returns `false`.
+- The visibility is not stated. It defaults to `public`, and compilers warn about this.
+
+### Fixed contract
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Overflow {
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        uint newBalance = sellerBalance + value;
+        // Revert if the addition overflowed (wrapped around)
+        require(newBalance >= sellerBalance);
+
+        sellerBalance = newBalance;
+        return true;
+    }
+}
+```
+
+### Alternative using a SafeMath library
+
+```solidity
+pragma solidity ^0.4.15;
+
+library SafeMath {
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a);
+        return c;
+    }
+}
+
+contract Overflow {
+    using SafeMath for uint;
+
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        sellerBalance = sellerBalance.add(value);
+        return true;
+    }
+}
+```
+
+The `pure` keyword requires Solidity 0.4.17 or later. On exactly 0.4.15, use `constant` instead of `pure` in the library function.
+
+If you can upgrade, compiling with `pragma solidity ^0.8.0;` gives built-in overflow checks, so the plain `sellerBalance += value;` reverts automatically on overflow.

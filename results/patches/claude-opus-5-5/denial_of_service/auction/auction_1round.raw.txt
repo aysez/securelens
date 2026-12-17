@@ -1,0 +1,59 @@
+# Vulnerability: Denial of Service via Failed Call (SWC-113)
+
+The contract pushes the refund to the previous frontrunner with `require(currentFrontrunner.send(currentBid))`. If that transfer fails, the whole `bid()` transaction reverts. An attacker can exploit this:
+
+1. Bid from a contract whose fallback function always reverts (or has no payable fallback).
+2. Every later bidder has to refund the attacker, and that refund always fails.
+3. `bid()` therefore always reverts. The attacker wins the auction permanently and nobody can outbid them.
+
+## Fix: Pull-over-Push (Withdrawal Pattern)
+
+Don't send refunds during `bid()`. Record what each outbid bidder is owed and let them withdraw it themselves. A failed withdrawal then only affects the bidder who triggered it.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract DosAuction {
+    address public currentFrontrunner;
+    uint public currentBid;
+
+    // Funds that outbid bidders can withdraw
+    mapping(address => uint) public refunds;
+
+    function bid() public payable {
+        require(msg.value > currentBid);
+
+        // Record the refund instead of pushing it (no external call here)
+        if (currentFrontrunner != address(0)) {
+            refunds[currentFrontrunner] += currentBid;
+        }
+
+        currentFrontrunner = msg.sender;
+        currentBid         = msg.value;
+    }
+
+    // Each bidder pulls their own refund
+    function withdrawRefund() public {
+        uint refund = refunds[msg.sender];
+        require(refund > 0);
+
+        // Checks-Effects-Interactions: zero the balance before transferring
+        refunds[msg.sender] = 0;
+
+        // If this fails, only the caller is affected; their balance is restored by revert
+        msg.sender.transfer(refund);
+    }
+}
+```
+
+## What Changed
+
+| Issue | Fix |
+|---|---|
+| `bid()` made an external call that could fail and block everyone | `bid()` makes no external calls. It only updates internal state. |
+| A malicious frontrunner could lock the auction | Refunds are credited to `refunds[...]` and withdrawn separately. |
+| Reentrancy risk on refunds | `withdrawRefund()` follows Checks-Effects-Interactions and zeroes the balance before `transfer`. |
+| Implicit visibility (compiler warnings) | Functions are explicitly `public`. State variables are `public` for transparency. |
+| `!= 0` comparison on an address | Uses `address(0)` for clarity. |
+
+With this design, a malicious bidder can only block their own refund. The auction keeps accepting higher bids.

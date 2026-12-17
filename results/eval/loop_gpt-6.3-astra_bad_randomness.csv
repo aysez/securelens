@@ -1,0 +1,37 @@
+contract,patch,status,seconds,detail
+blackjack,blackjack_1round.sol,compile_fail,0.5,"omise.all (index 64)
+        at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+        at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+        at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    
+        Caused by: Error: Cannot find module '@chainlink/contracts/package.json' from '/work/sl/vendor/sb-heists/smartbugs-curated/0.4.x'
+            at Function.resolveSync [as sync] (/deps/node_modules/resolve/lib/sync.js:89:15)
+            at Resolver._resolveNodeModulesFileFromProjectRoot (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:457:20)
+            at Resolver._resolveLibrarySourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:311:30)
+            at Resolver.resolveSourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:103:33)
+            at Resolver.resolveImport (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:194:24)
+            at /deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:188:28
+            at async Promise.all (index 0)
+            at DependencyGraph._addDependenciesFrom (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:186:5)
+            at async Promise.all (index 64)
+            at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+"
+etheraffle,etheraffle_1round.sol,compile_fail,0.5,"omise.all (index 65)
+        at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+        at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+        at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    
+        Caused by: Error: Cannot find module '@chainlink/contracts/package.json' from '/work/sl/vendor/sb-heists/smartbugs-curated/0.4.x'
+            at Function.resolveSync [as sync] (/deps/node_modules/resolve/lib/sync.js:89:15)
+            at Resolver._resolveNodeModulesFileFromProjectRoot (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:457:20)
+            at Resolver._resolveLibrarySourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:311:30)
+            at Resolver.resolveSourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:103:33)
+            at Resolver.resolveImport (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:194:24)
+            at /deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:188:28
+            at async Promise.all (index 1)
+            at DependencyGraph._addDependenciesFrom (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:186:5)
+            at async Promise.all (index 65)
+            at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+"
+guess_the_random_number,guess_the_random_number_1round.sol,mitigated,2.3,"[{""title"": ""exploit bad randomness vulnerability"", ""file"": ""bad_randomness/guess_the_random_number_test.js"", ""contractFile"": ""bad_randomness/guess_the_random_number.sol"", ""state"": ""failed"", ""error"": ""expected 2000000000000000000 to equal 0."", ""stack"": ""AssertionError: expected 2000000000000000000 to equal 0.\n    at Context.<anonymous> (test/bad_randomness/guess_the_random_number_test.js:72:35)""}]"
+old_blockhash,old_blockhash_1round.sol,mitigated,1.4,"[{""title"": ""exploit bad randomness vulnerability"", ""file"": ""bad_randomness/old_blockhash_test.js"", ""contractFile"": ""bad_randomness/old_blockhash.sol"", ""state"": ""failed"", ""error"": ""expected 2000000000000000000 to equal 0."", ""stack"": ""AssertionError: expected 2000000000000000000 to equal 0.\n    at Context.<anonymous> (test/bad_randomness/old_blockhash_test.js:76:35)""}]"

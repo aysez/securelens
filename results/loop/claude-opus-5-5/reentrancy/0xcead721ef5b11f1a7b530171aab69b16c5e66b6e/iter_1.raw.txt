@@ -1,0 +1,110 @@
+**Why the functional check failed:** the patch added access control to `Log.AddMessage` (`onlyWriter`), but `writer` is never set. The test deploys `Log` and `WALLET` without calling `setWriter`. Every `Put` therefore reverted inside `LogFile.AddMessage`. That broke normal use, and it is also why the exploit test failed early, at the deposit step, before any reentrancy was attempted.
+
+**The fix:**
+- **Restore `Log` to its original interface and behaviour.** No owner, writer or modifiers.
+- **Keep the reentrancy fix in `WALLET.Collect`:**
+  - Checks-effects-interactions: the balance is decremented before the external call.
+  - A `nonReentrant` guard.
+- **Keep the original interface:** `Collect` stays `payable`.
+- **Remove the extra `require` in `Put`.** It was a new precondition not needed to stop the attack.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract WALLET
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            // Effects before interaction
+            acc.balance -= _am;
+
+            // Interaction; revert everything (including the balance update) on failure
+            require(msg.sender.call.value(_am)());
+
+            LogFile.AddMessage(msg.sender, _am, "Collect");
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Expected test results:**
+- **Functional check:** the user deposits 2 ETH and then collects 2 ETH. The balance is decremented, the ETH is sent, and the log is written. The wallet ends at 0, so the test passes.
+- **Exploit:** the attacker's fallback re-enters `Collect`.
+  - The `nonReentrant` guard reverts the re-entry.
+  - Even without the guard, the attacker's balance would already be 0, so the re-entry would fail the balance check.
+  - The failed inner call makes the outer `call` return false, so `require` reverts the whole transaction.
+  - The attacker gains nothing, so the exploit assertions fail as intended.

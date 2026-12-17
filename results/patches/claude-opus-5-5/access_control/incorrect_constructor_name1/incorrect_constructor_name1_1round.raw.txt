@@ -1,0 +1,43 @@
+## Vulnerability: Incorrect Constructor Name (Unprotected Ownership Takeover)
+
+The function `IamMissing()` was meant to be the constructor, but its name does not match the contract name `Missing`. In Solidity versions before 0.5.0, a constructor is only recognized if its name exactly matches the contract name.
+
+As a result, `IamMissing()` is an ordinary **public function**. Anyone can call it at any time to become `owner`, then call `withdraw()` to drain all the Ether in the contract.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Use the `constructor` keyword (available since 0.4.22).
+    // It runs only once, at deployment, and cannot be called afterwards.
+    constructor()
+        public
+    {
+        owner = msg.sender;
+    }
+
+    function () public payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+## Changes Made
+
+1. **`function IamMissing()` → `constructor()`**: This is the actual fix. The `constructor` keyword guarantees the code runs exactly once, at deployment. It also removes the risk of the name not matching the contract, whether from a typo or a later rename.
+2. **Fallback function marked `public`**: Explicit visibility avoids compiler warnings in 0.4.x.
+3. **`this.balance` → `address(this).balance`**: `this.balance` is deprecated, and the new form is required in later compiler versions.

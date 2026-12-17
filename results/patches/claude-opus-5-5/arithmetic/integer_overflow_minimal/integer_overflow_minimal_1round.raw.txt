@@ -1,0 +1,41 @@
+**Vulnerability:** Integer underflow (SWC-101). `count` starts at `1`, so calling `run()` with any `input > 1` wraps `count` around to a huge value near `2^256 - 1`. Solidity 0.4.x has no built-in overflow or underflow checks.
+
+**Fixed contract:**
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowMinimal {
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        require(input <= count);   // prevent underflow
+        count -= input;
+    }
+}
+```
+
+**Alternative using a SafeMath-style subtraction:**
+
+```solidity
+pragma solidity ^0.4.19;
+
+library SafeMath {
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b <= a);
+        return a - b;
+    }
+}
+
+contract IntegerOverflowMinimal {
+    using SafeMath for uint256;
+
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        count = count.sub(input);
+    }
+}
+```
+
+Both versions revert the transaction when `input > count`, so the underflow can't happen. Another option is to upgrade to Solidity `^0.8.0`, where arithmetic is checked by default and an underflow reverts automatically.

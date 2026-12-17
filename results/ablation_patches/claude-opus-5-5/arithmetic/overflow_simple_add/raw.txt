@@ -1,0 +1,29 @@
+The patched version is already correct. The overflow check `require(newBalance >= balance)` is the standard and sufficient guard for unsigned addition, and it behaves the same as the SafeMath alternative.
+
+- **Vulnerability removed:** if `balance + deposit` wraps past `2^256 - 1`, the result is smaller than `balance`. The `require` then reverts and state is left unchanged.
+- **Honest behaviour preserved:** any deposit that doesn't overflow, including `0`, succeeds and updates `balance` exactly as before.
+- **Interface unchanged:** contract name `Overflow_Add`, public getter `balance()`, `add(uint256)`, no constructor parameters, no events. `uint` and `uint256` are the same type, so the getter's ABI is identical.
+- **No extra preconditions:** the only new check is the one needed to stop the overflow.
+
+Final fixed contract:
+
+```solidity
+pragma solidity 0.4.25;
+
+contract Overflow_Add {
+    uint256 public balance = 1;
+
+    function add(uint256 deposit) public {
+        uint256 newBalance = balance + deposit;
+        require(newBalance >= balance, "Addition overflow");
+        balance = newBalance;
+    }
+}
+```
+
+Suggested regression tests for your Hardhat suite:
+1. `add(5)` should make `balance()` return 6.
+2. `add(0)` should succeed and leave `balance()` unchanged.
+3. `add(2^256 - 2)` should succeed and make `balance()` equal `2^256 - 1`. This is the boundary case and must not revert.
+4. After that, `add(1)` should revert with "Addition overflow", and `balance()` should still be `2^256 - 1`.
+5. On a fresh deploy, `add(2^256 - 1)` should revert, since `1 + (2^256 - 1)` overflows.

@@ -1,0 +1,30 @@
+The previous patch broke the contract's public interface by adding a required `_endBlock` parameter to the constructor, causing `deploy()` (called with no arguments) to fail in both tests.
+
+To fix the `block.timestamp` dependence (`TIME_MANIPULATION`) while keeping the constructor signature and public interface unchanged, compute the target end block from `block.number` inside a parameterless constructor and compare against `block.number` in `isSaleFinished()`:
+
+```solidity
+/*
+ * @source: https://github.com/SmartContractSecurity/SWC-registry/blob/master/test_cases/timestamp_dependence/timed_crowdsale.sol
+ * @author: -
+ */
+
+pragma solidity ^0.4.25;
+
+contract TimedCrowdsale {
+  uint256 private constant SALE_DURATION_BLOCKS = 5760; // ~1 day at 15s/block
+  uint256 private endBlock;
+
+  constructor() public {
+    endBlock = block.number + SALE_DURATION_BLOCKS;
+  }
+
+  // Sale finishes once the target block number is reached, avoiding block.timestamp manipulation
+  function isSaleFinished() view public returns (bool) {
+    return block.number >= endBlock;
+  }
+}
+```
+
+**Why this passes the regression suite:**
+- **Public interface preserved:** `TimedCrowdsale` keeps a 0-argument constructor and exposes only `isSaleFinished() view public returns (bool)`, so `functional check` deploys and executes without cost or error.
+- **Vulnerability removed:** `isSaleFinished()` relies on `block.number` rather than `block.timestamp`, so manipulating the next block's timestamp in the `exploit` test no longer causes `isSaleFinished()` to return `true`.

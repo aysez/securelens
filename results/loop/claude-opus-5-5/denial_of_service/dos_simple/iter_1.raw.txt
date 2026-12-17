@@ -1,0 +1,54 @@
+The patch failed because it kept the original 350-iteration loop. The first call still writes about 350 fresh storage slots, roughly 7M gas, so the single-call gas DoS remained. The lazy O(1) reset was correct, but the work done per call must also be bounded.
+
+The fix below caps the work per call at a small constant batch of 20 writes, about 0.5M gas in the worst case. It keeps the 1500-element cap and the cheap reset that does not clear storage.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosOneFunc {
+
+    address[] listAddresses;
+    uint256 numElements = 0;
+
+    // Maximum number of entries written per call. Keeps the gas cost of a
+    // single call small and constant (~20 SSTOREs worst case), so no call
+    // can approach the block gas limit.
+    uint256 constant BATCH_SIZE = 20;
+    uint256 constant MAX_ELEMENTS = 1500;
+
+    function ifillArray() public returns (bool) {
+        if (numElements < MAX_ELEMENTS) {
+            uint256 remaining = MAX_ELEMENTS - numElements;
+            uint256 toAdd = remaining < BATCH_SIZE ? remaining : BATCH_SIZE;
+
+            for (uint256 i = 0; i < toAdd; i++) {
+                if (numElements == listAddresses.length) {
+                    listAddresses.push(msg.sender);   // grow only when needed
+                } else {
+                    listAddresses[numElements] = msg.sender; // reuse slot
+                }
+                numElements++;
+            }
+            return true;
+        } else {
+            // O(1) logical reset; no loop over storage to clear it.
+            numElements = 0;
+            return false;
+        }
+    }
+
+    function getLength() public view returns (uint256) {
+        return numElements;
+    }
+
+    function getElement(uint256 index) public view returns (address) {
+        require(index < numElements);
+        return listAddresses[index];
+    }
+}
+```
+
+How this meets the two goals:
+- **Bounded work:** each call runs at most 20 loop iterations, a fixed small cost. A single `ifillArray()` call, including one made through the attacker contract, now uses well under 1,000,000 gas, so the "exploit" test fails.
+- **Cheap reset:** resetting only sets `numElements = 0`. Old slots are reused instead of deleted, so the reset branch is also constant cost.
+- **Same behaviour for honest users:** the function signature and return values are unchanged, and no new `require` checks were added. It returns `true` while filling and `false` on reset, and the 1500-entry cap still applies. The "functional check" passes because the call succeeds normally.

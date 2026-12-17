@@ -1,0 +1,25 @@
+contract,patch,status,seconds,detail
+blackjack,blackjack_1round.sol,compile_fail,1.6,"t for function call: 2 arguments given but expected 3.
+        playerCards[0] = Deck.deal(address(this), 0);
+                         ^-------------------------^
+
+contracts/bad_randomness/blackjack_attack.sol:39:26: TypeError: Wrong argument count for function call: 2 arguments given but expected 3.
+        playerCards[1] = Deck.deal(address(this), 2);
+                         ^-------------------------^
+
+Error HH600: Compilation failed
+HardhatError: HH600: Compilation failed
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:499:15)
+    at processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at OverriddenTaskDefinition._action (/deps/node_modules/@typechain/hardhat/src/index.ts:28:30)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1424:63)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1504:7)
+"
+etheraffle,etheraffle_1round.sol,mitigated,1.6,"[{""title"": ""exploit bad randomness vulnerability"", ""file"": ""bad_randomness/etheraffle_test.js"", ""contractFile"": ""bad_randomness/etheraffle.sol"", ""state"": ""failed"", ""error"": ""Transaction reverted without a reason string"", ""stack"": ""Error: Transaction reverted without a reason string\n    at <UnrecognizedContract>.<unknown> (0x5fbdb2315678afecb367f032d93f642f64180aa3)\n    at <UnrecognizedContract>.<unknown> (0xe7f1725e7734ce288f8367e1bb143e90bb3f0512)\n    at EdrProviderWrapper.request (/deps/node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:446:41)\n    at HardhatEthersSigner.sendTransaction (/deps/node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:125:18)\n    at send (/deps/node_modules/ethers/src.ts/contract/contract.ts:313:20)\n    at Proxy.attack (/deps/node_modules/ethers/src.ts/contract/contract.ts:352:16)\n    at Context.<anonymous> (test/bad_randomness/etheraffle_test.js:69:7)""}]"
+guess_the_random_number,guess_the_random_number_1round.sol,mitigated,1.4,"[{""title"": ""exploit bad randomness vulnerability"", ""file"": ""bad_randomness/guess_the_random_number_test.js"", ""contractFile"": ""bad_randomness/guess_the_random_number.sol"", ""state"": ""failed"", ""error"": ""expected 2000000000000000000 to equal 0."", ""stack"": ""AssertionError: expected 2000000000000000000 to equal 0.\n    at Context.<anonymous> (test/bad_randomness/guess_the_random_number_test.js:72:35)""}]"
+old_blockhash,old_blockhash_1round.sol,mitigated,1.4,"[{""title"": ""exploit bad randomness vulnerability"", ""file"": ""bad_randomness/old_blockhash_test.js"", ""contractFile"": ""bad_randomness/old_blockhash.sol"", ""state"": ""failed"", ""error"": ""expected 2000000000000000000 to equal 0."", ""stack"": ""AssertionError: expected 2000000000000000000 to equal 0.\n    at Context.<anonymous> (test/bad_randomness/old_blockhash_test.js:76:35)""}]"

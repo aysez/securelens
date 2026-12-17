@@ -1,0 +1,14 @@
+```solidity
+pragma solidity 0.4.25;
+
+contract Overflow_Add {
+    uint256 public balance = 1;
+
+    function add(uint256 deposit) public {
+        require(deposit <= uint256(-1) - balance, "Integer overflow");
+        balance += deposit;
+    }
+}
+```
+
+The current patch is already correct. It prevents integer overflow while preserving the original public interface, initial balance, and all valid additions, including zero deposits and additions that reach the maximum `uint256` value. No further changes are necessary.

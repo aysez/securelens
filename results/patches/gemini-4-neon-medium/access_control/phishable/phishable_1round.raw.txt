@@ -1,0 +1,22 @@
+To fix the vulnerabilities, replace `tx.origin` with `msg.sender` in `withdrawAll`. Using `tx.origin` allows a malicious contract to phish the `owner` and drain the contract's funds; switching to `msg.sender` ensures only the `owner` directly calling the function can authorize withdrawals (which also resolves the unprotected arbitrary ETH send finding). Adding a non-zero check on `_recipient` further prevents accidentally burning funds.
+
+```solidity
+pragma solidity ^0.4.22;
+
+contract Phishable {
+    address public owner;
+
+    constructor(address _owner) public {
+        require(_owner != address(0));
+        owner = _owner;
+    }
+
+    function() public payable {}
+
+    function withdrawAll(address _recipient) public {
+        require(msg.sender == owner);
+        require(_recipient != address(0));
+        _recipient.transfer(address(this).balance);
+    }
+}
+```

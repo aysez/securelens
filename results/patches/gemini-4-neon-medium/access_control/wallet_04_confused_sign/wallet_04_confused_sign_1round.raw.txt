@@ -1,0 +1,38 @@
+### Vulnerability
+
+In `withdraw(uint256 amount)`:
+1. **Inverted comparison (`>=` instead of `<=`)**: `require(amount >= balances[msg.sender]);` allows any caller to withdraw *more* than their deposited balance (draining the contract) and causes an integer underflow on `balances[msg.sender] -= amount;`. It should be `require(amount <= balances[msg.sender]);`.
+2. **Checks-Effects-Interactions**: `balances[msg.sender] -= amount;` should be updated before transferring Ether to `msg.sender`.
+3. **Minor**: In `deposit()`, `require` is preferred over `assert` for input/overflow checks so a 0-value deposit does not consume all remaining gas, and `address(this).balance` is preferred over the deprecated `this.balance` in Solidity `0.4.24`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        require(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        to.transfer(address(this).balance);
+    }
+}
+```

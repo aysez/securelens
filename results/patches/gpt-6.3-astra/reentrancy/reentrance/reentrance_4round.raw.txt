@@ -1,0 +1,37 @@
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+    mapping(address => uint) public balances;
+
+    function donate(address _to) public payable {
+        balances[_to] += msg.value;
+    }
+
+    function balanceOf(address _who) public view returns (uint balance) {
+        return balances[_who];
+    }
+
+    function withdraw(uint _amount) public {
+        // Checks
+        require(balances[msg.sender] >= _amount);
+
+        // Effects
+        balances[msg.sender] -= _amount;
+
+        // Interactions
+        require(msg.sender.call.value(_amount)());
+    }
+
+    function() public payable {}
+}
+```
+
+**Fix:** The contract now follows the Checks-Effects-Interactions (CEI) pattern.
+
+- Validates the sender's balance before withdrawal.
+- Deducts the withdrawal amount before making the external call, preventing reentrancy from reusing the original balance.
+- Reverts the transaction if the ETH transfer fails, automatically restoring the deducted balance.
+
+The contract retains compatibility with Solidity `^0.4.18`.

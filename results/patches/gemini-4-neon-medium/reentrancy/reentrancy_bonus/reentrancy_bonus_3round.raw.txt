@@ -1,0 +1,48 @@
+Here is the fixed contract:
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked, "Reentrant call");
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function _withdrawReward() internal {
+        uint amountToWithdraw = rewardsForA[msg.sender];
+        require(amountToWithdraw > 0, "No reward to withdraw");
+        rewardsForA[msg.sender] = 0;
+        msg.sender.transfer(amountToWithdraw);
+    }
+
+    function withdrawReward() public nonReentrant {
+        _withdrawReward();
+    }
+
+    function getFirstWithdrawalBonus() public nonReentrant {
+        require(!claimedBonus[msg.sender], "Bonus already claimed");
+
+        claimedBonus[msg.sender] = true;
+        rewardsForA[msg.sender] += 100;
+
+        _withdrawReward();
+    }
+}
+```
+
+### Summary of Fixes
+1. **Prevented Reentrancy (Checks-Effects-Interactions + Reentrancy Guard):**
+   - Moved `claimedBonus[msg.sender] = true;` **before** `_withdrawReward()` so all state updates occur before any external ETH transfer.
+   - Added a `nonReentrant` modifier on both `public` entry points (`withdrawReward` and `getFirstWithdrawalBonus`) and delegated the withdrawal logic to an `internal` `_withdrawReward()` helper to prevent both single-function and cross-function reentrancy without self-locking.
+2. **Prevented Arbitrary ETH Send:**
+   - Replaced the untrusted `address recipient` parameter with `msg.sender` so callers can only claim and withdraw their own rewards.
+   - Replaced the low-level `recipient.call.value(...)` with `msg.sender.transfer(amountToWithdraw)`.

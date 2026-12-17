@@ -1,0 +1,97 @@
+The current patch removes the reentrancy bug, but it also breaks the requirements in several ways:
+
+- **Constructor changed.** `PrivateBank(address _log)` became `PrivateBank()`, so the public interface is different.
+- **New preconditions.** `Deposit` now reverts on small deposits; the original silently ignored them. `CashOut` adds `require(_am > 0)` and a reentrancy lock.
+- **`transfer` replaces `call`.** `transfer` forwards only 2300 gas, so honest users with contract wallets can no longer cash out.
+- **`Log` interface changed.** It now has `onlyOwner`, `owner` and `HistoryLength`, and the bank deploys its own `Log`. An externally deployed `Log` passed to the constructor would no longer work.
+
+The fix below keeps the original interface and behaviour. It removes the vulnerability with the checks-effects-interactions pattern: the balance is debited **before** the external call. A reentrant call to `CashOut` then sees the reduced balance, so the attack cannot drain funds. If the call fails, the debit is rolled back, which matches the original "nothing happens on failure" behaviour.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+    
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+    
+    function PrivateBank(address _log)
+    public
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value >= MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects first: debit balance BEFORE the external call,
+            // so any re-entrant call sees the already-reduced balance.
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                // Transfer failed: restore the balance (same net effect
+                // as the original contract, where nothing changed on failure).
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+Why this is safe:
+
+- **Reentrant `CashOut`:** during the `call`, the attacker's balance is already reduced. A nested withdrawal is therefore limited to the remaining real balance, so a user can never withdraw more than they deposited.
+- **Rollback on failure:** a nested call can only debit funds that are actually left. When the outer call fails, it restores exactly the `_am` it debited, so the accounting stays consistent.
+- **Underflow:** `balances[msg.sender] -= _am` always runs after the `_am <= balances[msg.sender]` check, within the same frame and before any external call, so it cannot underflow.
+- **Honest users:** they keep the same functions, the same constructor, full gas forwarding to contract wallets, and the same silent-ignore and no-revert semantics as the original.

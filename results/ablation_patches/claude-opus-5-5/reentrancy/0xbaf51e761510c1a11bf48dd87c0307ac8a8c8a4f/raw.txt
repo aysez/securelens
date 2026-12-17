@@ -1,0 +1,111 @@
+## Review of the current patch
+
+The patch fixes the reentrancy, but it also breaks normal use and changes the public interface:
+
+1. **`Log.AddMessage` is now `onlyOwner`, which breaks deposits.** The `Log` contract is deployed separately, so its `owner` is whoever deployed it, not the `ETH_VAULT`. Every `TransferLog.AddMessage(...)` call from the vault reverts. That means `Deposit()` (and `CashOut`) always fail for honest users.
+2. **The `Log` interface changed.**
+   - The public `History` getter was removed.
+   - `LastMsg` was made public.
+   - `owner`, `setOwner` and the `MessageLogged` event were added.
+3. **`CashOut` is no longer `payable`.** Callers who send value now revert.
+4. **New preconditions were added.**
+   - `require(_am > 0)` rejects a call the original allowed.
+   - `require(_am <= balance)` turns the original silent no-op into a revert.
+5. **`transfer` forwards only 2300 gas.** Honest users whose address is a contract (multisigs, smart wallets) can no longer withdraw. The original supported them through `call`.
+
+## Corrected approach
+
+The only change needed is in `CashOut`, following checks-effects-interactions:
+
+- The balance is deducted **before** the external call. A re-entrant `CashOut` then sees the reduced balance and cannot withdraw more than was deposited.
+- If the call fails, the deduction is undone. This keeps the original behaviour: no revert, and the balance is unchanged.
+- Restoring the balance is safe. A call can only return `false` if the callee's frame reverted, and that revert also undoes every state change made by any nested re-entrant calls.
+
+Everything else matches the original:
+
+- `payable` is kept.
+- The `if` structure is unchanged, so there are no new `require`s.
+- Full-gas `call` still works for contract wallets.
+- The `Log` contract is the original.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+    
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+    
+    function ETH_VAULT(address _log)
+    public 
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    payable
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects: update state BEFORE the external call (prevents reentrancy)
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                // Transfer failed (callee reverted, so any nested state changes
+                // were rolled back too): restore balance, same as original behaviour
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

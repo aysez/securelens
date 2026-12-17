@@ -1,0 +1,67 @@
+The existing patch already removes the vulnerability correctly, so the contract below is the same apart from comments.
+
+**Why the patch works**
+- **`buy`**: The original `numTokens * PRICE_PER_TOKEN` could wrap around modulo 2²⁵⁶. An attacker could pick a huge `numTokens` so the product wrapped to a tiny `msg.value`. That gave them a huge balance for almost no ether, which they could then `sell` to drain the contract. `SafeMath.mul` now reverts on overflow, so `msg.value` must equal the true price.
+- **`buy` balance update**: `SafeMath.add` stops `balanceOf` from wrapping.
+- **`sell`**: The balance check plus `SafeMath.sub` stops underflow. `SafeMath.mul` stops a wrapped payout. State is updated before the `transfer`.
+- **Honest users**: Any purchase whose price fits in `uint256` behaves exactly as before. No new preconditions are added, and the public interface is unchanged.
+
+```solidity
+pragma solidity ^0.4.21;
+
+library SafeMath {
+    function mul(uint256 a, uint256 b) internal pure returns (uint256) {
+        if (a == 0) {
+            return 0;
+        }
+        uint256 c = a * b;
+        require(c / a == b);
+        return c;
+    }
+
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b <= a);
+        return a - b;
+    }
+
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a);
+        return c;
+    }
+}
+
+contract TokenSaleChallenge {
+    using SafeMath for uint256;
+
+    mapping(address => uint256) public balanceOf;
+    uint256 constant PRICE_PER_TOKEN = 1 ether;
+
+    function TokenSaleChallenge(address _player) public payable {
+        require(msg.value == 1 ether);
+    }
+
+    function isComplete() public view returns (bool) {
+        return address(this).balance < 1 ether;
+    }
+
+    function buy(uint256 numTokens) public payable {
+        // Checked multiplication: reverts instead of wrapping, so the
+        // payment must equal the real price of numTokens.
+        require(msg.value == numTokens.mul(PRICE_PER_TOKEN));
+
+        // Checked addition: balance can never wrap around.
+        balanceOf[msg.sender] = balanceOf[msg.sender].add(numTokens);
+    }
+
+    function sell(uint256 numTokens) public {
+        require(balanceOf[msg.sender] >= numTokens);
+
+        // Effects before interaction (checks-effects-interactions)
+        balanceOf[msg.sender] = balanceOf[msg.sender].sub(numTokens);
+
+        // Checked multiplication for the payout amount.
+        msg.sender.transfer(numTokens.mul(PRICE_PER_TOKEN));
+    }
+}
+```

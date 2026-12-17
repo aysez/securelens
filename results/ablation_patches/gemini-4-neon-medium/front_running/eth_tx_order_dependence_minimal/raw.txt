@@ -1,0 +1,52 @@
+### Review of the Current Patched Version
+
+The current patch breaks compatibility with honest callers and alters the contract's public interface:
+
+1. **Changed public interface:** `claimReward(uint256 submission)` was changed to `claimReward(uint256 submission, bytes32 salt)`, and a new `commitSolution(bytes32)` function and public mappings were added.
+2. **Broken normal usage:** Honest callers invoking `claimReward(submission)` directly can no longer claim the reward due to the added commit-reveal preconditions (`commits[msg.sender] != 0`, `block.number > commitBlock[msg.sender]`, hash check).
+3. **Overly restrictive `setReward` preconditions:** `require(reward == 0)` prevents an honest owner from increasing the reward, and `require(msg.value > 0)` adds an unnecessary precondition not present in the original contract.
+4. **State side effect:** Resetting `reward = 0` inside `claimReward` changes observable post-claim state compared to the original contract (`claimed = true` already prevents any further claims or `setReward` calls).
+
+### Fix
+
+The front-running (transaction order dependence) vulnerability occurs because the owner can front-run a pending `claimReward` transaction with `setReward()` carrying a smaller `msg.value` (e.g., `0`), reclaiming the original reward while letting the claimant receive less or nothing.
+
+To remove this vulnerability without breaking the public interface or honest usage:
+- Add `require(msg.value >= reward)` in `setReward()` so the reward can only be set or increased, never reduced or withdrawn.
+- Apply Checks-Effects-Interactions in both `setReward()` and `claimReward(uint256 submission)` (update state before calling `.transfer()`).
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.16;
+
+contract EthTxOrderDependenceMinimal {
+    address public owner;
+    bool public claimed;
+    uint public reward;
+
+    function EthTxOrderDependenceMinimal() public {
+        owner = msg.sender;
+    }
+
+    function setReward() public payable {
+        require(!claimed);
+        require(msg.sender == owner);
+        require(msg.value >= reward);
+
+        uint previousReward = reward;
+        reward = msg.value;
+        if (previousReward > 0) {
+            owner.transfer(previousReward);
+        }
+    }
+
+    function claimReward(uint256 submission) public {
+        require(!claimed);
+        require(submission < 10);
+
+        claimed = true;
+        msg.sender.transfer(reward);
+    }
+}
+```

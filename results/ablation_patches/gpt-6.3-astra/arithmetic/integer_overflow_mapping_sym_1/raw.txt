@@ -1,0 +1,16 @@
+```solidity
+pragma solidity ^0.4.11;
+
+contract IntegerOverflowMappingSym1 {
+    mapping(uint256 => uint256) map;
+
+    function init(uint256 k, uint256 v) public {
+        require(map[k] >= v);
+        map[k] -= v;
+    }
+}
+```
+
+The current patch is correct. It prevents unsigned integer underflow while preserving the public interface and all valid subtraction operations.
+
+Note that mapping entries default to zero, and the original contract provides no way to increase them. Consequently, every positive subtraction would underflow. Rejecting those calls is necessary to eliminate the vulnerability without introducing new functionality.

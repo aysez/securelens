@@ -1,0 +1,29 @@
+The compile error didn't come from the fix itself. The previous patch had trailing prose and a stray code fence pasted into the `.sol` file, and that produced the `ParserError` at line 25. The fixed contract below is plain Solidity with nothing after the closing brace.
+
+I also removed the `require(_newOwner != address(0))` check. The task says not to add preconditions beyond what is needed to stop the attack, and the `onlyowner` modifier is enough on its own.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Unprotected {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Unprotected()
+        public
+    {
+        owner = msg.sender;
+    }
+
+    function changeOwner(address _newOwner)
+        public
+        onlyowner
+    {
+        owner = _newOwner;
+    }
+}
+```

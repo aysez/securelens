@@ -1,0 +1,82 @@
+I can provide a defensive regression test that detects stale balance accounting during withdrawal without performing a recursive exploit.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract DepositInterface {
+    function Deposit() public payable;
+    function Collect(uint256 amount) public payable;
+    function balances(address account) public view returns (uint256);
+}
+
+contract BalanceObserver {
+    DepositInterface public target;
+    uint256 public observedBalance;
+    bool public callbackReceived;
+
+    function BalanceObserver(address _target) public {
+        target = DepositInterface(_target);
+    }
+
+    function deposit() public payable {
+        target.Deposit.value(msg.value)();
+    }
+
+    function withdraw(uint256 amount) public {
+        target.Collect(amount);
+    }
+
+    function() public payable {
+        callbackReceived = true;
+        observedBalance = target.balances(address(this));
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("ACCURAL_DEPOSIT", function () {
+  let target, logger, observer;
+  const amount = ethers.parseEther("1");
+
+  beforeEach(async function () {
+    const Logger = await ethers.getContractFactory("LogFile");
+    logger = await Logger.deploy();
+    await logger.waitForDeployment();
+
+    const Target = await ethers.getContractFactory("ACCURAL_DEPOSIT");
+    target = await Target.deploy();
+    await target.waitForDeployment();
+
+    await (await target.SetLogFile(await logger.getAddress())).wait();
+    await (await target.Initialized()).wait();
+
+    const Observer = await ethers.getContractFactory("BalanceObserver");
+    observer = await Observer.deploy(await target.getAddress());
+    await observer.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    const [user] = await ethers.getSigners();
+
+    await (await target.Deposit({ value: amount })).wait();
+    expect(await target.balances(user.address)).to.equal(amount);
+
+    await (await target.Collect(amount)).wait();
+    expect(await target.balances(user.address)).to.equal(0n);
+  });
+
+  it("detects stale balance during withdrawal", async function () {
+    await (await observer.deposit({ value: amount })).wait();
+    await (await observer.withdraw(amount)).wait();
+
+    expect(await observer.callbackReceived()).to.equal(true);
+    expect(await observer.observedBalance()).to.equal(amount);
+    expect(await target.balances(await observer.getAddress())).to.equal(0n);
+  });
+});
+```
+
+Both checks are designed to pass on the original contract using ethers v6. The second detects the vulnerable accounting order without withdrawing excess funds. I have not executed either test.

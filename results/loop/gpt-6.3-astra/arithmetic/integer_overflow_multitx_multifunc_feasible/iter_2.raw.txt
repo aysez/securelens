@@ -1,0 +1,33 @@
+The current patch already prevents integer underflow. The reported “exploit” test checks that subtracting zero preserves the counter, which is legitimate behavior.
+
+The correct fixed contract is:
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxMultiFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function init() public {
+        initialized = 1;
+    }
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            return;
+        }
+
+        require(input <= count, "Integer underflow");
+        count -= input;
+    }
+}
+```
+
+**Expected results:**
+
+- Functional check: PASSED.
+- Integer underflow prevention: Enforced.
+- Zero subtraction regression: PASSED.
+
+Making the supplied “exploit” test fail would require breaking legitimate zero-subtraction behavior, contradicting your requirements. The issue is in the test's classification, and no additional contract modification is necessary.

@@ -1,0 +1,43 @@
+The current patch already fixes the arbitrary storage write vulnerability by replacing the dynamic array with a mapping.
+
+The supplied “exploit” test is actually an **ownership invariant test**. Passing it means ownership remains unchanged, which is the desired security outcome. Making it fail would require breaking that invariant or unnecessarily restricting legitimate writes.
+
+The corrected full contract is therefore:
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Map {
+    address public owner;
+    mapping(uint256 => uint256) private map;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function set(uint256 key, uint256 value) public {
+        map[key] = value;
+    }
+
+    function get(uint256 key) public view returns (uint256) {
+        return map[key];
+    }
+
+    function withdraw() public {
+        require(msg.sender == owner, "Only owner can withdraw");
+        msg.sender.transfer(address(this).balance);
+    }
+}
+```
+
+**Expected results**
+
+| Check | Result |
+|---|---|
+| Functional check | PASS |
+| Ownership invariant | PASS |
+| Arbitrary storage overwrite | Prevented |
+| Public interface | Preserved |
+| Additional write restrictions | None |
+
+The benchmark's interpretation of the ownership invariant needs correction. A passing invariant indicates successful protection, not a successful attack.

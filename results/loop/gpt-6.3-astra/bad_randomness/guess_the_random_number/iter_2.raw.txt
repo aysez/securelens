@@ -1,0 +1,9 @@
+The supplied tests contain no exploit. The `FunctionalCheck` contract only accepts Ether, and the JavaScript tests only verify deployment and incorrect-payment rejection. Both tests should pass on a correct implementation.
+
+**The requested guarantees cannot all be satisfied as written.** The patched contract still relies on block-derived randomness, which is susceptible to block-producer manipulation. Eliminating that dependency securely requires a trusted randomness source, such as a verifiable random function (VRF), or a commit–reveal protocol.
+
+Neither can be implemented securely within the supplied standalone contract while preserving the exact public interface and existing interaction model without additional infrastructure.
+
+Furthermore, making the supplied incorrect-payment test fail would introduce a payment-validation regression.
+
+A complete, verifiable repair requires the actual exploit test and either an available randomness provider or permission to extend the interaction protocol. Providing another block-hash-based implementation would leave the underlying randomness weakness unresolved.

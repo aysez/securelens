@@ -1,0 +1,49 @@
+### Review of the Patched Version
+
+The patched version correctly resolves the **Denial of Service (Gas Limit)** vulnerability from the original contract:
+
+1. **Vulnerability removed:** In the original contract, `creditorAddresses = new address[](0)` cleared every element of the storage array in $O(N)$ gas, allowing an attacker to grow the array until `emptyCreditors()` permanently exceeded the block gas limit. Replacing the dynamic array with a round-indexed mapping (`creditorAddresses[currentRound][index]`) and advancing `currentRound++` while resetting `creditorCount = 0` makes `emptyCreditors()` execute in $O(1)$ gas regardless of how many creditors were added.
+2. **Behaviour & interface preserved:** `addCreditors()`, `emptyCreditors()`, `iWin()`, and `numberCreditors()` keep their exact signatures and observable behaviour—including subsequent rounds of `addCreditors()` starting cleanly from `0` after `emptyCreditors()` succeeds.
+3. **Minor gas improvement:** In `addCreditors()`, `currentRound` is read from storage on every loop iteration (350 `SLOAD`s). Caching it in a local variable (`uint round = currentRound;`) reduces loop gas cost without changing behaviour.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosGas {
+
+    mapping(uint => mapping(uint => address)) private creditorAddresses;
+    uint private currentRound = 0;
+    uint private creditorCount = 0;
+    bool private win = false;
+
+    function emptyCreditors() public {
+        if (creditorCount > 1500) {
+            currentRound++;
+            creditorCount = 0;
+            win = true;
+        }
+    }
+
+    function addCreditors() public returns (bool) {
+        uint round = currentRound;
+        uint count = creditorCount;
+        require(count + 350 > count);
+        for (uint i = 0; i < 350; i++) {
+            creditorAddresses[round][count] = msg.sender;
+            count++;
+        }
+        creditorCount = count;
+        return true;
+    }
+
+    function iWin() public view returns (bool) {
+        return win;
+    }
+
+    function numberCreditors() public view returns (uint) {
+        return creditorCount;
+    }
+}
+```

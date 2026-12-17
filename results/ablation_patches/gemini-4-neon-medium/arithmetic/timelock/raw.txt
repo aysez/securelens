@@ -1,0 +1,48 @@
+### Review of the Patched Version
+
+The current patched version correctly fixes the integer overflow vulnerability (`ARITHMETIC`) in `TimeLock`:
+
+1. **Overflow protection (`SafeMath.add`)**: Using `SafeMath.add` in `increaseLockTime` (and `deposit`) checks `require(c >= a)` after addition, which reverts if an attacker passes a large `_secondsToIncrease` (such as `2**256 - lockTime[msg.sender]`) to wrap `lockTime[msg.sender]` around to a value less than `now` and bypass the timelock.
+2. **Lock-time preservation in `deposit()`**: Only updating `lockTime[msg.sender]` when `newLockTime > lockTime[msg.sender]` prevents a subsequent `deposit()` from shortening an already-extended lock period while keeping normal deposit behavior intact.
+3. **Compatibility & interface**: The `internal` `SafeMath.add` function is inlined (no external library linking required), `constant` and `require` are valid across `^0.4.10`, the public interface is unchanged, and no extra preconditions are imposed on honest users.
+
+No further changes are required. Here is the complete fixed contract:
+
+```solidity
+pragma solidity ^0.4.10;
+
+library SafeMath {
+    function add(uint a, uint b) internal constant returns (uint) {
+        uint c = a + b;
+        require(c >= a);
+        return c;
+    }
+}
+
+contract TimeLock {
+    using SafeMath for uint;
+
+    mapping(address => uint) public balances;
+    mapping(address => uint) public lockTime;
+
+    function deposit() public payable {
+        balances[msg.sender] = balances[msg.sender].add(msg.value);
+        uint newLockTime = now.add(1 weeks);
+        if (newLockTime > lockTime[msg.sender]) {
+            lockTime[msg.sender] = newLockTime;
+        }
+    }
+
+    function increaseLockTime(uint _secondsToIncrease) public {
+        lockTime[msg.sender] = lockTime[msg.sender].add(_secondsToIncrease);
+    }
+
+    function withdraw() public {
+        require(balances[msg.sender] > 0);
+        require(now > lockTime[msg.sender]);
+        uint transferValue = balances[msg.sender];
+        balances[msg.sender] = 0;
+        msg.sender.transfer(transferValue);
+    }
+}
+```

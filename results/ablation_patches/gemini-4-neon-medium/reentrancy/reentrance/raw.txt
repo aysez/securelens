@@ -1,0 +1,43 @@
+### Review of the Current Patched Version
+
+The current patched version fixes the reentrancy vulnerability in `withdraw` by applying the **Checks-Effects-Interactions (CEI)** pattern:
+
+1. **State updated before external call:** `balances[msg.sender] -= _amount;` is executed before `msg.sender.call.value(_amount)()`, so a re-entering caller cannot pass `balances[msg.sender] >= _amount` to withdraw the same funds again.
+2. **Checked return value:** Wrapping `msg.sender.call.value(_amount)()` in `require(...)` ensures that if the Ether transfer fails, the state change is reverted instead of silently deducting the user's balance.
+3. **Defense in depth:** Adding a private reentrancy guard (`noReentrant`) on `withdraw` explicitly blocks any re-entrant call to `withdraw` without changing the public interface or affecting honest callers.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Reentrance {
+
+  mapping(address => uint) public balances;
+  bool private locked;
+
+  modifier noReentrant() {
+    require(!locked);
+    locked = true;
+    _;
+    locked = false;
+  }
+
+  function donate(address _to) public payable {
+    balances[_to] += msg.value;
+  }
+
+  function balanceOf(address _who) public view returns (uint balance) {
+    return balances[_who];
+  }
+
+  function withdraw(uint _amount) public noReentrant {
+    if (balances[msg.sender] >= _amount) {
+      balances[msg.sender] -= _amount;
+      require(msg.sender.call.value(_amount)());
+    }
+  }
+
+  function() public payable {}
+}
+```

@@ -1,0 +1,22 @@
+The vulnerability is an **integer underflow** (SWC-101) in `count -= input;`. In Solidity `^0.4.23`, arithmetic operations do not automatically check for overflow or underflow. After the first transaction sets `initialized = 1`, any subsequent call to `run(input)` with `input > count` causes `count` to underflow and wrap around to a large `uint256` value.
+
+To fix this, validate that `input <= count` before subtracting:
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxOneFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            initialized = 1;
+            return;
+        }
+
+        require(input <= count, "Integer underflow");
+        count -= input;
+    }
+}
+```

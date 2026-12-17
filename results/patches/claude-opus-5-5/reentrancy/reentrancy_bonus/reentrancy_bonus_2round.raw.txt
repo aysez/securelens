@@ -1,0 +1,63 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    // Only the caller can withdraw their own reward
+    function withdrawReward() public nonReentrant {
+        _withdrawReward(msg.sender);
+    }
+
+    function getFirstWithdrawalBonus() public nonReentrant {
+        require(!claimedBonus[msg.sender]);
+
+        // Effects: update all state before the external call
+        claimedBonus[msg.sender] = true;
+        rewardsForA[msg.sender] += 100;
+
+        // Interaction
+        _withdrawReward(msg.sender);
+    }
+
+    function _withdrawReward(address recipient) internal {
+        uint amountToWithdraw = rewardsForA[recipient];
+        require(amountToWithdraw > 0);
+
+        rewardsForA[recipient] = 0;
+
+        require(recipient.call.value(amountToWithdraw)());
+    }
+}
+```
+
+# What Changed
+
+1. **Reentrancy in `getFirstWithdrawalBonus`**
+   - **Problem:** In the original, `claimedBonus[recipient] = true` ran after the external call. A malicious contract could re-enter `getFirstWithdrawalBonus` from its fallback function. `claimedBonus` was still `false` at that point, so it could collect the 100 bonus over and over.
+   - **Fix:** The function now follows the Checks-Effects-Interactions pattern. It sets `claimedBonus` before it makes any external call.
+
+2. **Sends ETH to an arbitrary user**
+   - **Problem:** Both functions took a `recipient` parameter. Anyone could trigger withdrawals or bonus claims for any address.
+   - **Fix:** Both functions now act only on `msg.sender`. The internal transfer logic was moved into the `internal` helper `_withdrawReward`, so it cannot be called directly.
+
+3. **Reentrancy guard**
+   - A `nonReentrant` modifier was added as defense in depth. It blocks cross-function reentrancy, such as calling `withdrawReward` again from inside `getFirstWithdrawalBonus`.
+
+4. **Solidity 0.4.x compatibility**
+   - In 0.4.24, `address.call.value(...)()` returns a single `bool`, not a tuple. The `(bool success, ) = ...` syntax only works from 0.5.0 onward, so the return value is now checked directly with `require(...)`.
+   - A zero-amount check was also added, so the function doesn't make pointless calls.

@@ -1,0 +1,53 @@
+contract,patch,status,seconds,detail
+blackjack,blackjack_1round.sol,compile_fail,0.6,"omise.all (index 64)
+        at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+        at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+        at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    
+        Caused by: Error: Cannot find module '@chainlink/contracts/package.json' from '/work/sl/vendor/sb-heists/smartbugs-curated/0.4.x'
+            at Function.resolveSync [as sync] (/deps/node_modules/resolve/lib/sync.js:89:15)
+            at Resolver._resolveNodeModulesFileFromProjectRoot (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:457:20)
+            at Resolver._resolveLibrarySourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:311:30)
+            at Resolver.resolveSourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:103:33)
+            at Resolver.resolveImport (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:194:24)
+            at /deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:188:28
+            at async Promise.all (index 1)
+            at DependencyGraph._addDependenciesFrom (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:186:5)
+            at async Promise.all (index 64)
+            at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+"
+etheraffle,etheraffle_1round.sol,compile_fail,0.5,"omise.all (index 65)
+        at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+        at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+        at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    
+        Caused by: Error: Cannot find module '@chainlink/contracts/package.json' from '/work/sl/vendor/sb-heists/smartbugs-curated/0.4.x'
+            at Function.resolveSync [as sync] (/deps/node_modules/resolve/lib/sync.js:89:15)
+            at Resolver._resolveNodeModulesFileFromProjectRoot (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:457:20)
+            at Resolver._resolveLibrarySourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:311:30)
+            at Resolver.resolveSourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:103:33)
+            at Resolver.resolveImport (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:194:24)
+            at /deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:188:28
+            at async Promise.all (index 1)
+            at DependencyGraph._addDependenciesFrom (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:186:5)
+            at async Promise.all (index 65)
+            at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+"
+guess_the_random_number,guess_the_random_number_1round.sol,compile_fail,0.5,"omise.all (index 66)
+        at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+        at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+        at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    
+        Caused by: Error: Cannot find module '@chainlink/contracts/package.json' from '/work/sl/vendor/sb-heists/smartbugs-curated/0.4.x'
+            at Function.resolveSync [as sync] (/deps/node_modules/resolve/lib/sync.js:89:15)
+            at Resolver._resolveNodeModulesFileFromProjectRoot (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:457:20)
+            at Resolver._resolveLibrarySourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:311:30)
+            at Resolver.resolveSourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:103:33)
+            at Resolver.resolveImport (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:194:24)
+            at /deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:188:28
+            at async Promise.all (index 1)
+            at DependencyGraph._addDependenciesFrom (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:186:5)
+            at async Promise.all (index 66)
+            at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+"
+old_blockhash,old_blockhash_1round.sol,mitigated,2.2,"[{""title"": ""exploit bad randomness vulnerability"", ""file"": ""bad_randomness/old_blockhash_test.js"", ""contractFile"": ""bad_randomness/old_blockhash.sol"", ""state"": ""failed"", ""error"": ""Transaction reverted without a reason string"", ""stack"": ""Error: Transaction reverted without a reason string\n    at <UnrecognizedContract>.<unknown> (0x5fbdb2315678afecb367f032d93f642f64180aa3)\n    at <UnrecognizedContract>.<unknown> (0xe7f1725e7734ce288f8367e1bb143e90bb3f0512)\n    at EdrProviderWrapper.request (/deps/node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:446:41)\n    at HardhatEthersSigner.sendTransaction (/deps/node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:125:18)\n    at send (/deps/node_modules/ethers/src.ts/contract/contract.ts:313:20)\n    at Proxy.attack (/deps/node_modules/ethers/src.ts/contract/contract.ts:352:16)\n    at Context.<anonymous> (test/bad_randomness/old_blockhash_test.js:70:5)""}]"

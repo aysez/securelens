@@ -1,0 +1,148 @@
+FibonacciBalance iter0: func=False exploit=False -> fail
+FibonacciBalance iter1: func=True exploit=False -> PASS
+FibonacciBalance: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 37.3s
+arbitrary_location_write_simple iter0: func=True exploit=False -> PASS
+arbitrary_location_write_simple: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+incorrect_constructor_name1 iter0: func=False exploit=False -> fail
+incorrect_constructor_name1 iter1: func=True exploit=False -> PASS
+incorrect_constructor_name1: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 19.2s
+incorrect_constructor_name2 iter0: func=True exploit=False -> PASS
+incorrect_constructor_name2: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+incorrect_constructor_name3 iter0: func=False exploit=False -> fail
+incorrect_constructor_name3 iter1: func=True exploit=False -> PASS
+incorrect_constructor_name3: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 18.7s
+mapping_write iter0: func=True exploit=False -> PASS
+mapping_write: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+multiowned_vulnerable iter0: func=True exploit=False -> PASS
+multiowned_vulnerable: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+mycontract iter0: func=True exploit=False -> PASS
+mycontract: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+parity_wallet_bug_2 iter0: func=False exploit=False -> fail
+parity_wallet_bug_2 iter1: func=True exploit=False -> PASS
+parity_wallet_bug_2: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 47.7s
+phishable iter0: func=True exploit=False -> PASS
+phishable: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+proxy iter0: func=True exploit=False -> PASS
+proxy: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+simple_suicide iter0: func=True exploit=False -> PASS
+simple_suicide: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+unprotected0 iter0: func=True exploit=False -> PASS
+unprotected0: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+wallet_02_refund_nosub iter0: func=True exploit=False -> PASS
+wallet_02_refund_nosub: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+wallet_03_wrong_constructor iter0: func=False exploit=False -> fail
+wallet_03_wrong_constructor iter1: func=True exploit=False -> PASS
+wallet_03_wrong_constructor: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 18.7s
+wallet_04_confused_sign iter0: func=True exploit=False -> PASS
+wallet_04_confused_sign: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+BECToken iter0: func=True exploit=False -> PASS
+BECToken: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.4s
+integer_overflow_1 iter0: func=True exploit=False -> PASS
+integer_overflow_1: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+integer_overflow_add iter0: func=True exploit=False -> PASS
+integer_overflow_add: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+integer_overflow_mapping_sym_1 iter0: func=True exploit=False -> PASS
+integer_overflow_mapping_sym_1: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+integer_overflow_minimal iter0: func=True exploit=False -> PASS
+integer_overflow_minimal: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+integer_overflow_mul iter0: func=True exploit=False -> PASS
+integer_overflow_mul: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+integer_overflow_multitx_multifunc_feasible iter0: func=True exploit=False -> PASS
+integer_overflow_multitx_multifunc_feasible: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+integer_overflow_multitx_onefunc_feasible iter0: func=True exploit=False -> PASS
+integer_overflow_multitx_onefunc_feasible: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+overflow_simple_add iter0: func=True exploit=False -> PASS
+overflow_simple_add: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+overflow_single_tx iter0: func=True exploit=False -> PASS
+overflow_single_tx: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+timelock iter0: func=True exploit=False -> PASS
+timelock: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+token iter0: func=True exploit=False -> PASS
+token: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+tokensalechallenge iter0: func=True exploit=False -> PASS
+tokensalechallenge: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.1s
+blackjack iter0: func=False exploit=False -> fail
+blackjack iter1: func=True exploit=False -> PASS
+blackjack: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 96.4s
+etheraffle: BİTTİ tests_valid=False iters=0 llm_pass=False calls=0 0.0s
+guess_the_random_number iter0: func=False exploit=False -> fail
+guess_the_random_number iter1: func=True exploit=False -> PASS
+guess_the_random_number: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 46.6s
+old_blockhash iter0: func=True exploit=False -> PASS
+old_blockhash: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+auction iter0: func=False exploit=False -> fail
+auction iter1: func=True exploit=False -> PASS
+auction: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 31.5s
+dos_address iter0: func=True exploit=True -> fail
+dos_address iter1: func=True exploit=False -> PASS
+dos_address: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 32.0s
+dos_number iter0: func=True exploit=True -> fail
+dos_number iter1: func=True exploit=False -> PASS
+dos_number: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 32.0s
+dos_simple iter0: func=False exploit=False -> fail
+dos_simple iter1: func=True exploit=False -> PASS
+dos_simple: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 22.6s
+ERC20 iter0: func=True exploit=False -> PASS
+ERC20: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 3.0s
+eth_tx_order_dependence_minimal iter0: func=False exploit=False -> fail
+eth_tx_order_dependence_minimal iter1: func=True exploit=False -> PASS
+eth_tx_order_dependence_minimal: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 36.4s
+odds_and_evens iter0: func=False exploit=False -> fail
+odds_and_evens iter1: func=True exploit=False -> PASS
+odds_and_evens: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 57.2s
+crypto_roulette iter0: func=False exploit=False -> fail
+crypto_roulette iter1: func=True exploit=False -> PASS
+crypto_roulette: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 25.5s
+name_registrar iter0: func=True exploit=False -> PASS
+name_registrar: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+ether_lotto iter0: func=False exploit=False -> fail
+ether_lotto iter1: func=True exploit=False -> PASS
+ether_lotto: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 60.6s
+roulette iter0: func=False exploit=False -> fail
+roulette iter1: func=True exploit=False -> PASS
+roulette: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 40.3s
+timed_crowdsale iter0: func=False exploit=False -> fail
+timed_crowdsale iter1: func=True exploit=False -> PASS
+timed_crowdsale: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 21.2s
+0x07f7ecb66d788ab01dc93b9b71a88401de7d0f2e iter0: func=False exploit=True -> fail
+0x07f7ecb66d788ab01dc93b9b71a88401de7d0f2e iter1: func=True exploit=False -> PASS
+0x07f7ecb66d788ab01dc93b9b71a88401de7d0f2e: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 32.0s
+0x2972d548497286d18e92b5fa1f8f9139e5653fd2 iter0: func=True exploit=False -> PASS
+0x2972d548497286d18e92b5fa1f8f9139e5653fd2: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.3s
+0x39cfd754c85023648bf003bea2dd498c5612abfa iter0: func=True exploit=False -> PASS
+0x39cfd754c85023648bf003bea2dd498c5612abfa: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0x3a0e9acd953ffc0dd18d63603488846a6b8b2b01 iter0: func=True exploit=False -> PASS
+0x3a0e9acd953ffc0dd18d63603488846a6b8b2b01: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0x4051334adc52057aca763453820cb0e045076ef3 iter0: func=True exploit=False -> PASS
+0x4051334adc52057aca763453820cb0e045076ef3: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0x4b71ad9c1a84b9b643aa54fdd66e2dec96e8b152 iter0: func=True exploit=False -> PASS
+0x4b71ad9c1a84b9b643aa54fdd66e2dec96e8b152: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0x52d2e0f9b01101a59b38a3d05c80b7618aeed984 iter0: func=True exploit=False -> PASS
+0x52d2e0f9b01101a59b38a3d05c80b7618aeed984: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0x627fa62ccbb1c1b04ffaecd72a53e37fc0e17839 iter0: func=True exploit=False -> PASS
+0x627fa62ccbb1c1b04ffaecd72a53e37fc0e17839: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0x663e4229142a27f00bafb5d087e1e730648314c3 iter0: func=True exploit=False -> PASS
+0x663e4229142a27f00bafb5d087e1e730648314c3: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 4.2s
+0x7d09edb07d23acb532a82be3da5c17d9d85806b4 iter0: func=True exploit=False -> PASS
+0x7d09edb07d23acb532a82be3da5c17d9d85806b4: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0x89c1b3807d4c67df034fffb62f3509561218d30b iter0: func=True exploit=False -> PASS
+0x89c1b3807d4c67df034fffb62f3509561218d30b: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.3s
+0x8fd1e427396ddb511533cf9abdbebd0a7e08da35 iter0: func=True exploit=False -> PASS
+0x8fd1e427396ddb511533cf9abdbebd0a7e08da35: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0xa1fceeff3acc57d257b917e30c4df661401d6431 iter0: func=True exploit=False -> PASS
+0xa1fceeff3acc57d257b917e30c4df661401d6431: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0xa46edd6a9a93feec36576ee5048146870ea2c3ae iter0: func=True exploit=False -> PASS
+0xa46edd6a9a93feec36576ee5048146870ea2c3ae: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0xb11b2fed6c9354f7aa2f658d3b4d7b31d8a13b77 iter0: func=False exploit=False -> fail
+0xb11b2fed6c9354f7aa2f658d3b4d7b31d8a13b77 iter1: func=True exploit=False -> PASS
+0xb11b2fed6c9354f7aa2f658d3b4d7b31d8a13b77: BİTTİ tests_valid=True iters=1 llm_pass=True calls=1 20.7s
+0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7 iter0: func=True exploit=False -> PASS
+0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0xbaa3de6504690efb064420d89e871c27065cdd52 iter0: func=True exploit=False -> PASS
+0xbaa3de6504690efb064420d89e871c27065cdd52: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0xbebbfe5b549f5db6e6c78ca97cac19d1fb03082c iter0: func=True exploit=False -> PASS
+0xbebbfe5b549f5db6e6c78ca97cac19d1fb03082c: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0xd5967fed03e85d1cce44cab284695b41bc675b5c iter0: func=True exploit=False -> PASS
+0xd5967fed03e85d1cce44cab284695b41bc675b5c: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s
+0xe894d54dca59cb53fe9cbc5155093605c7068220 iter0: func=True exploit=False -> PASS
+0xe894d54dca59cb53fe9cbc5155093605c7068220: BİTTİ tests_valid=True iters=0 llm_pass=True calls=0 2.2s

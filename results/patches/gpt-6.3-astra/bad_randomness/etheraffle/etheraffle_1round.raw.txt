@@ -1,0 +1,302 @@
+The main vulnerability is **weak randomness** in `chooseWinner()`. Using `block.coinbase`, `msg.sender`, and `block.difficulty` makes the winning number predictable or manipulable.
+
+The following fixed contract uses Chainlink VRF v2.5 for verifiable randomness, prevents ticket changes while a draw is pending, and uses withdrawal-based payments to prevent denial-of-service attacks.
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {VRFConsumerBaseV2Plus} from
+    "@chainlink/contracts/src/v0.8/vrf/dev/VRFConsumerBaseV2Plus.sol";
+
+import {VRFV2PlusClient} from
+    "@chainlink/contracts/src/v0.8/vrf/dev/libraries/VRFV2PlusClient.sol";
+
+contract Ethraffle_v4b is VRFConsumerBaseV2Plus {
+    struct Contestant {
+        address addr;
+        uint256 raffleId;
+    }
+
+    event RaffleResult(
+        uint256 indexed raffleId,
+        uint256 winningNumber,
+        address indexed winningAddress,
+        uint256 randomWord
+    );
+
+    event TicketPurchase(
+        uint256 indexed raffleId,
+        address indexed contestant,
+        uint256 number
+    );
+
+    event TicketRefund(
+        uint256 indexed raffleId,
+        address indexed contestant,
+        uint256 number
+    );
+
+    event RandomnessRequested(
+        uint256 indexed raffleId,
+        uint256 indexed requestId
+    );
+
+    event RaffleCancelled(uint256 indexed raffleId);
+
+    event Withdrawal(address indexed account, uint256 amount);
+
+    uint256 public constant prize = 2.5 ether;
+    uint256 public constant fee = 0.03 ether;
+    uint256 public constant totalTickets = 50;
+
+    uint256 public constant pricePerTicket =
+        (prize + fee) / totalTickets;
+
+    address public immutable feeAddress;
+
+    uint256 public immutable subscriptionId;
+    bytes32 public immutable keyHash;
+
+    uint32 private constant CALLBACK_GAS_LIMIT = 300000;
+    uint16 private constant REQUEST_CONFIRMATIONS = 3;
+    uint32 private constant NUM_WORDS = 1;
+
+    bool public paused;
+    bool public drawPending;
+
+    uint256 public raffleId = 1;
+    uint256 public blockNumber = block.number;
+    uint256 public nextTicket;
+    uint256 public pendingRequestId;
+
+    mapping(uint256 => Contestant) public contestants;
+    mapping(address => uint256) public pendingWithdrawals;
+
+    uint256[] private gaps;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked, "Reentrant call");
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    modifier onlyFeeAddress() {
+        require(msg.sender == feeAddress, "Unauthorized");
+        _;
+    }
+
+    constructor(
+        address vrfCoordinator,
+        uint256 _subscriptionId,
+        bytes32 _keyHash
+    ) VRFConsumerBaseV2Plus(vrfCoordinator) {
+        require(vrfCoordinator != address(0), "Invalid coordinator");
+
+        feeAddress = msg.sender;
+        subscriptionId = _subscriptionId;
+        keyHash = _keyHash;
+    }
+
+    receive() external payable {
+        buyTickets();
+    }
+
+    function buyTickets() public payable nonReentrant {
+        require(!paused, "Raffle paused");
+        require(!drawPending, "Draw pending");
+        require(msg.value >= pricePerTicket, "Insufficient payment");
+
+        uint256 moneySent = msg.value;
+
+        while (
+            moneySent >= pricePerTicket &&
+            (gaps.length > 0 || nextTicket < totalTickets)
+        ) {
+            uint256 currTicket;
+
+            if (gaps.length > 0) {
+                currTicket = gaps[gaps.length - 1];
+                gaps.pop();
+            } else {
+                currTicket = nextTicket++;
+            }
+
+            contestants[currTicket] = Contestant(
+                msg.sender,
+                raffleId
+            );
+
+            emit TicketPurchase(
+                raffleId,
+                msg.sender,
+                currTicket
+            );
+
+            moneySent -= pricePerTicket;
+        }
+
+        // Credit excess payment for withdrawal.
+        if (moneySent > 0) {
+            pendingWithdrawals[msg.sender] += moneySent;
+        }
+
+        // Request randomness only when every ticket is sold.
+        if (nextTicket == totalTickets && gaps.length == 0) {
+            requestWinner();
+        }
+    }
+
+    function requestWinner() private {
+        require(!drawPending, "Draw already requested");
+
+        // Freeze ticket ownership before requesting randomness.
+        drawPending = true;
+
+        pendingRequestId = s_vrfCoordinator.requestRandomWords(
+            VRFV2PlusClient.RandomWordsRequest({
+                keyHash: keyHash,
+                subId: subscriptionId,
+                requestConfirmations: REQUEST_CONFIRMATIONS,
+                callbackGasLimit: CALLBACK_GAS_LIMIT,
+                numWords: NUM_WORDS,
+                extraArgs: VRFV2PlusClient._argsToBytes(
+                    VRFV2PlusClient.ExtraArgsV1({
+                        nativePayment: false
+                    })
+                )
+            })
+        );
+
+        emit RandomnessRequested(raffleId, pendingRequestId);
+    }
+
+    // The inherited VRF consumer authenticates the coordinator.
+    function fulfillRandomWords(
+        uint256 requestId,
+        uint256[] calldata randomWords
+    ) internal override {
+        if (!drawPending || requestId != pendingRequestId) {
+            return;
+        }
+
+        uint256 winningNumber = randomWords[0] % totalTickets;
+
+        address winningAddress =
+            contestants[winningNumber].addr;
+
+        uint256 completedRaffleId = raffleId;
+
+        // Update state before making funds available.
+        drawPending = false;
+        pendingRequestId = 0;
+
+        raffleId++;
+        nextTicket = 0;
+        blockNumber = block.number;
+
+        delete gaps;
+
+        // Pull payments prevent a recipient from blocking the draw.
+        pendingWithdrawals[winningAddress] += prize;
+        pendingWithdrawals[feeAddress] += fee;
+
+        emit RaffleResult(
+            completedRaffleId,
+            winningNumber,
+            winningAddress,
+            randomWords[0]
+        );
+    }
+
+    function getRefund() external nonReentrant {
+        require(!drawPending, "Draw pending");
+
+        uint256 refund;
+
+        for (uint256 i = 0; i < totalTickets; i++) {
+            Contestant storage contestant = contestants[i];
+
+            if (
+                contestant.addr == msg.sender &&
+                contestant.raffleId == raffleId
+            ) {
+                refund += pricePerTicket;
+
+                delete contestants[i];
+                gaps.push(i);
+
+                emit TicketRefund(raffleId, msg.sender, i);
+            }
+        }
+
+        require(refund > 0, "No refundable tickets");
+
+        pendingWithdrawals[msg.sender] += refund;
+    }
+
+    function endRaffle() external onlyFeeAddress nonReentrant {
+        require(!drawPending, "Draw pending");
+
+        paused = true;
+
+        for (uint256 i = 0; i < totalTickets; i++) {
+            Contestant storage contestant = contestants[i];
+
+            if (contestant.raffleId == raffleId) {
+                address account = contestant.addr;
+
+                pendingWithdrawals[account] += pricePerTicket;
+
+                emit TicketRefund(raffleId, account, i);
+
+                delete contestants[i];
+            }
+        }
+
+        emit RaffleCancelled(raffleId);
+
+        raffleId++;
+        nextTicket = 0;
+        blockNumber = block.number;
+
+        delete gaps;
+    }
+
+    function togglePause() external onlyFeeAddress {
+        paused = !paused;
+    }
+
+    function withdraw() external nonReentrant {
+        uint256 amount = pendingWithdrawals[msg.sender];
+
+        require(amount > 0, "Nothing to withdraw");
+
+        pendingWithdrawals[msg.sender] = 0;
+
+        (bool success, ) = payable(msg.sender).call{
+            value: amount
+        }("");
+
+        require(success, "Withdrawal failed");
+
+        emit Withdrawal(msg.sender, amount);
+    }
+}
+```
+
+### Security fixes
+
+- **Weak randomness** — Replaced manipulable block and transaction variables with Chainlink VRF.
+- **Draw manipulation** — Prevented purchases, refunds, and cancellations while randomness is pending.
+- **Reentrancy** — Added a reentrancy guard and checks-effects-interactions payment handling.
+- **Denial of service** — Replaced direct prize and refund transfers with independent withdrawals.
+- **Unauthorized fund destruction** — Removed `kill()` and `selfdestruct()`.
+- **Arithmetic safety** — Upgraded to Solidity 0.8.24 with built-in overflow and underflow checks.
+
+**Deployment requirements:** Install the Chainlink contracts dependency, provide the network-specific VRF coordinator, subscription ID and key hash, fund the subscription, and register the deployed contract as a consumer.
+
+This version depends on successful VRF fulfillment. A permanently unfulfilled request would leave the raffle locked. The contract has not been compiled or tested, in accordance with your instruction not to run commands.

@@ -1,0 +1,77 @@
+The original bug is that `newOwner` has no access control, so anyone can make themselves an owner and then call `withdrawAll`. Adding the `onlyOwner` modifier to `newOwner` is enough to stop that attack.
+
+The current patch also adds two extra checks:
+
+- `require(owners[_owner] == 0)` in `newOwner`
+- `require(_owner != root)` in `deleteOwner`
+
+Neither is needed to stop the attack, and both block things honest owners could do in the original contract. For example, an owner could no longer re-assign an existing owner's parent, and root could no longer remove its own entry. Your requirements say not to add preconditions beyond what stops the attack, so I removed both. The rest of the interface and behaviour matches the original.
+
+```solidity
+pragma solidity ^0.4.23;
+
+/**
+ * @title MultiOwnable
+ */
+contract MultiOwnable {
+  address public root;
+  mapping (address => address) public owners; // owner => parent of owner
+
+  /**
+  * @dev The Ownable constructor sets the original `owner` of the contract to the sender
+  * account.
+  */
+  constructor() public {
+    root = msg.sender;
+    owners[root] = root;
+  }
+
+  /**
+  * @dev Throws if called by any account other than the owner.
+  */
+  modifier onlyOwner() {
+    require(owners[msg.sender] != 0);
+    _;
+  }
+
+  /**
+  * @dev Adding new owners
+  * FIX: restricted to existing owners (onlyOwner was missing).
+  */
+  function newOwner(address _owner) onlyOwner external returns (bool) {
+    require(_owner != 0);
+    owners[_owner] = msg.sender;
+    return true;
+  }
+
+  /**
+    * @dev Deleting owners
+    */
+  function deleteOwner(address _owner) onlyOwner external returns (bool) {
+    require(owners[_owner] == msg.sender || (owners[_owner] != 0 && msg.sender == root));
+    owners[_owner] = 0;
+    return true;
+  }
+}
+
+contract TestContract is MultiOwnable {
+
+  function withdrawAll() public onlyOwner {
+    msg.sender.transfer(address(this).balance);
+  }
+
+  function() public payable {
+  }
+
+}
+```
+
+What this fixes and keeps:
+
+- **Attack blocked:** a non-owner calling `newOwner(attacker)` now reverts in `onlyOwner`. The attacker therefore can't become an owner and can't call `withdrawAll`.
+- **Honest behaviour preserved:**
+  - Root and other owners can still add owners. The new owner's parent is still recorded as `msg.sender`.
+  - `deleteOwner` keeps its original rules.
+  - `withdrawAll` still works for owners.
+  - The fallback function still accepts ETH.
+- **Interface unchanged:** contract names, the constructor, and all public/external functions are the same as the original.

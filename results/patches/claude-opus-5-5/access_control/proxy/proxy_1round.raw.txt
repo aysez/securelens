@@ -1,0 +1,30 @@
+Fix: restrict `forward` to the owner, so only a trusted account can trigger a `delegatecall` with arbitrary data.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+
+    address owner;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function forward(address callee, bytes _data) public onlyOwner {
+        require(callee.delegatecall(_data));
+    }
+
+}
+```
+
+**Why this was vulnerable:** `delegatecall` runs the callee's code in the Proxy's own storage context. Before the fix, anyone could pass any `callee` and any `_data` (including the function selector). An attacker could point it at a malicious contract that overwrites storage slot 0 (`owner`), calls `selfdestruct`, or otherwise corrupts the proxy's state.
+
+**What the fix does:** The `onlyOwner` modifier makes sure only the deployer can trigger the `delegatecall`, so untrusted users can no longer control the target or the function id.
+
+**Optional extra hardening:** You could also whitelist trusted `callee` addresses, e.g. `mapping(address => bool) trusted;` plus `require(trusted[callee]);`. That limits damage even if the owner key is misused.

@@ -1,0 +1,137 @@
+# Fixed X_WALLET Contract
+
+## Problems with the current patch
+
+The current patch fixes the reentrancy, but it breaks the stated constraints in five ways:
+
+1. **Constructor signature changed.** The original is `X_WALLET(address log)`. The patch removed the parameter and deploys its own `Log`, so existing deployment and test scripts break.
+2. **`Log.AddMessage` got an `onlyOwner` check.** The original `Log` is deployed on its own and passed in. With `onlyOwner`, the owner is whoever deployed the `Log`, so every `AddMessage` call from the wallet would revert. That makes `Put` and `Collect` unusable.
+3. **`Collect` is no longer `payable`.** This changes the public interface.
+4. **New preconditions were added.**
+   - `require(_am > 0)` and the overflow `require` in `Put` were not in the original.
+   - The original `if` checks in `Collect` became `require`s. A `Collect` that fails its conditions now reverts instead of silently doing nothing.
+5. **A failed transfer now reverts.** In the original, a failed `call` just leaves the balance unchanged and does not revert.
+
+## Fix used here
+
+- The balance is deducted before the external call (Checks-Effects-Interactions). If the call fails, the deduction is restored, which keeps the original "no revert" behaviour.
+- A `nonReentrant` lock protects `Put`, `Collect` and the fallback. This also stops reentry through a malicious `Log` passed to the constructor.
+- The interface and the original conditions are otherwise unchanged.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract X_WALLET
+{
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        _put(_unlockTime);
+    }
+
+    function _put(uint _unlockTime)
+    internal
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime>now?_unlockTime:now;
+        LogFile.AddMessage(msg.sender,msg.value,"Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if( acc.balance>=MinSum && acc.balance>=_am && now>acc.unlockTime)
+        {
+            // Effects first: deduct before the external call
+            acc.balance-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender,_am,"Collect");
+            }
+            else
+            {
+                // Transfer failed: restore balance (same outcome as original)
+                acc.balance+=_am;
+            }
+        }
+    }
+
+    function() 
+    public 
+    payable
+    nonReentrant
+    {
+        _put(0);
+    }
+
+    struct Holder   
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function X_WALLET(address log) public{
+        LogFile = Log(log);
+    }
+}
+
+
+contract Log 
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Why this stops the attack
+
+- **Reentering `Collect` fails.** During the `call`, an attacker's fallback that calls `Collect` again hits `require(!locked)` and reverts. Even without the lock, the balance has already been reduced, so a repeat withdrawal would fail the `acc.balance>=_am` check.
+- **Reentering through `Put`, the fallback or a malicious `Log` fails.** All of these are blocked by the same lock.
+
+## Behaviour for honest users
+
+- **Deposits:** `Put` and the fallback work as before.
+- **Withdrawals:** `Collect` pays out when the conditions hold. It silently does nothing when they don't.
+- **Failed transfers:** these leave the balance unchanged, just as in the original.

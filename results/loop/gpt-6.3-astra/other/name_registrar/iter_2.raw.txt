@@ -1,0 +1,41 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract NameRegistrar {
+    bool public unlocked = false;
+
+    struct NameRecord {
+        bytes32 name;
+        address mappedAddress;
+    }
+
+    mapping(address => NameRecord) public registeredNameRecord;
+    mapping(bytes32 => address) public resolve;
+
+    function register(bytes32 _name, address _mappedAddress) public {
+        require(unlocked);
+
+        NameRecord memory newRecord = NameRecord({
+            name: _name,
+            mappedAddress: _mappedAddress
+        });
+
+        registeredNameRecord[msg.sender] = newRecord;
+        resolve[_name] = _mappedAddress;
+    }
+}
+```
+
+**The current patch already fixes the vulnerability.** This version additionally makes the temporary record's memory location explicit, eliminating the uninitialized storage pointer.
+
+The issue is the test result interpretation. Your supplied regression test explicitly expects registration to revert and state to remain unchanged. Consequently, a secure implementation should produce:
+
+| Test | Expected result |
+|---|---|
+| Functional check | PASSED |
+| Rejects registration while locked and preserves state | PASSED |
+| Actual attack | Prevented |
+
+Making the supplied regression test fail would contradict its security assertions.
+
+The public interface remains unchanged, and no additional preconditions are introduced. As in the original contract, there is no public mechanism to unlock the registrar, so legitimate registration remains unavailable while locked.

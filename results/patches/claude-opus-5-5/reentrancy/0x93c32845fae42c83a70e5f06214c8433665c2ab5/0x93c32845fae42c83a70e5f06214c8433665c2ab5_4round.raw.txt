@@ -1,0 +1,141 @@
+## Vulnerabilities
+
+1. **Reentrancy in `Collect`**: Ether is sent via `msg.sender.call.value(_am)()` before `acc.balance` is reduced. A malicious contract can re-enter `Collect` (or `Put`) from its fallback function and withdraw repeatedly against the same balance.
+2. **Unrestricted `Log.AddMessage`**: Anyone can call it and grow `History` without limit, spamming or polluting the log.
+
+## Fixes
+
+- **Checks-Effects-Interactions**: deduct the balance before the external call, and revert if the transfer fails.
+- **Reentrancy guard**: a `nonReentrant` mutex blocks cross-function reentrancy into `Put` and `Collect`.
+- **Restricted logging**: only the wallet contract can write to `Log`.
+- **Cleanup**: removed the needless `payable` on `Collect`, used `constructor`, and replaced `var` with explicit `storage` types.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract X_WALLET
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        _put(_unlockTime);
+    }
+
+    function _put(uint _unlockTime)
+    internal
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects before interaction
+        acc.balance -= _am;
+
+        // Interaction
+        require(msg.sender.call.value(_am)());
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    nonReentrant
+    {
+        _put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public wallet;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Set once to the X_WALLET address after deployment
+    function setWallet(address _wallet) public {
+        require(msg.sender == owner);
+        require(wallet == address(0));
+        require(_wallet != address(0));
+        wallet = _wallet;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        require(msg.sender == wallet);
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Deployment Order
+
+1. Deploy `Log`.
+2. Deploy `X_WALLET` with the `Log` address.
+3. Call `Log.setWallet(<X_WALLET address>)` from the deployer account.
+
+## Notes
+
+- **Failed transfers**: if the external call fails, `require` reverts the whole transaction, including the balance deduction, so funds can't be lost.
+- **Remaining Slither warning**: the `History.push` warning may still appear because Slither flags any dynamic array push. Restricting callers to the wallet removes the abuse vector. If you need `History` to stay bounded, use a fixed-size ring buffer or emit events instead of storing messages.

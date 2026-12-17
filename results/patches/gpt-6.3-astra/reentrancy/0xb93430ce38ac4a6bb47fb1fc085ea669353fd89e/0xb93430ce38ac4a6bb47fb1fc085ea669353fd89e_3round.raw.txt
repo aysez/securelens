@@ -1,0 +1,105 @@
+The fixed contract prevents reentrancy using the **Checks-Effects-Interactions pattern** and a **reentrancy guard**. It also replaces the dynamic logging array with a mapping and an internally controlled counter while retaining Solidity `^0.4.19` compatibility.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping(address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked = false;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateBank(address _lib) public
+    {
+        require(_lib != address(0));
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit() public payable nonReentrant
+    {
+        require(msg.value >= MinDeposit);
+
+        // Prevent arithmetic overflow.
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+
+        balances[msg.sender] += msg.value;
+
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am) public nonReentrant
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update balance before external calls.
+        balances[msg.sender] -= _am;
+
+        // Interactions: revert if the transfer fails.
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable
+    {
+        Deposit();
+    }
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    mapping(uint => Message) public History;
+
+    uint public messageCount = 0;
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        require(messageCount < uint(-1));
+
+        History[messageCount] = Message(
+            _adr,
+            _data,
+            _val,
+            now
+        );
+
+        messageCount++;
+    }
+}
+```
+
+### Security fixes
+
+- **Reentrancy:** Deducts the withdrawal amount before transferring Ether.
+- **Cross-function reentrancy:** Applies `nonReentrant` to both `Deposit()` and `CashOut()`.
+- **Unchecked external calls:** Uses `require()` to revert the transaction and restore the balance if a transfer fails.
+- **Array length warning:** Replaces `History.push()` with a mapping and an internally incremented counter.
+- **Arithmetic overflow:** Adds explicit overflow checks for Solidity 0.4.19.
+- **Uncredited deposits:** Routes fallback payments through `Deposit()` and rejects deposits below the minimum.
+
+**Remaining consideration:** The logging contract remains publicly writable, as in the original implementation, so arbitrary callers can create misleading log entries. The supplied logger must also be trusted because it can revert transactions.
+
+The code has not been compiled or tested.

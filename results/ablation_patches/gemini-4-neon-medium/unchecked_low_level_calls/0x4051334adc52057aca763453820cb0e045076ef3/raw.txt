@@ -1,0 +1,37 @@
+### Review of the Current Patched Version
+
+The current patch adds `require(caddress.call(id, from, _tos[i], v));`, which properly catches low-level call failures (e.g., reverts or out-of-gas errors). However, one edge case remains:
+
+- **Silent `false` returns from ERC-20 tokens:** In Solidity `0.4.24`, `.call(...)` only returns whether the low-level call did not revert. If `caddress` is an ERC-20 token whose `transferFrom` signals failure by returning `false` instead of reverting, `caddress.call(...)` still returns `true`, allowing `transfer` to silently succeed.
+
+Checking both the low-level call `success` flag and any returned boolean (while still allowing empty return data for non-standard ERC-20 tokens that return nothing) closes both failure modes without breaking honest callers or changing the public interface.
+
+### Corrected Full Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract airdrop {
+
+    function transfer(address from, address caddress, address[] _tos, uint v) public returns (bool) {
+        require(_tos.length > 0);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        for (uint i = 0; i < _tos.length; i++) {
+            bool success = caddress.call(id, from, _tos[i], v);
+            require(success);
+
+            uint256 returnSize;
+            uint256 returnValue;
+            assembly {
+                returnSize := returndatasize()
+                if iszero(lt(returnSize, 32)) {
+                    returndatacopy(0x0, 0x0, 32)
+                    returnValue := mload(0x0)
+                }
+            }
+            require(returnSize == 0 || returnValue != 0);
+        }
+        return true;
+    }
+}
+```

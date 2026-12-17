@@ -1,0 +1,19 @@
+The compilation failure was caused by formatting, not by the fix itself. The previous answer contained two code blocks plus prose, and all of it ended up in the `.sol` file. That is why the parser hit a stray ```` ``` ```` at line 11. Below is a single, self-contained contract with nothing else to paste.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowMinimal {
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        // Prevent arithmetic underflow: count must stay >= 0 without wrapping.
+        require(input <= count);
+        count -= input;
+    }
+}
+```
+
+- **Functional check:** `run(1)` with `count == 1` passes the check, and `count` becomes `0`.
+- **Exploit:** `attack(2)` calls `run(2)` with `count == 1`, so the `require` reverts. `count` can no longer wrap to `MAX_UINT`, and the exploit test fails as intended.
+- **Interface:** the contract name, the public `count` getter and `run(uint256)` are unchanged. The only new precondition is the one needed to stop the underflow.

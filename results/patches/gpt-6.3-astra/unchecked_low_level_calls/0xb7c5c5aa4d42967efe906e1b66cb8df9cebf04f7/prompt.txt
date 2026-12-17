@@ -1,0 +1,31 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.23;
+
+
+
+contract keepMyEther {
+mapping(address => uint256) public balances;
+
+function () payable public {
+balances[msg.sender] += msg.value;
+}
+
+function withdraw() public {
+
+msg.sender.call.value(balances[msg.sender])();
+balances[msg.sender] = 0;
+}
+}"
+Errors:
+- Reentrancy in keepMyEther.withdraw() (shared/unchecked_low_level_calls/0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7.sol#23-27):
+	External calls:
+	- msg.sender.call.value(balances[msg.sender])() (shared/unchecked_low_level_calls/0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7.sol#25)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (shared/unchecked_low_level_calls/0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7.sol#26)
+	keepMyEther.balances (shared/unchecked_low_level_calls/0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7.sol#17) can be used in cross function reentrancies:
+	- keepMyEther.balances (shared/unchecked_low_level_calls/0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7.sol#17)
+	- keepMyEther.fallback() (shared/unchecked_low_level_calls/0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7.sol#19-21)
+	- keepMyEther.withdraw() (shared/unchecked_low_level_calls/0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7.sol#23-27)
+
+- keepMyEther.withdraw() (shared/unchecked_low_level_calls/0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7.sol#23-27) ignores return value by msg.sender.call.value(balances[msg.sender])() (shared/unchecked_low_level_calls/0xb7c5c5aa4d42967efe906e1b66cb8df9cebf04f7.sol#25)
+

@@ -1,0 +1,107 @@
+The fixed contract addresses both reported vulnerabilities while retaining Solidity `^0.4.19` compatibility.
+
+- **Reentrancy:** Applies the Checks-Effects-Interactions pattern and a `nonReentrant` modifier to both `Deposit()` and `CashOut()`.
+- **Uncontrolled array length:** Replaces the dynamic `History` array with an event-based logging mechanism.
+- **Failed withdrawals:** Reverts the transaction if the Ether transfer fails, restoring the original balance.
+- **Integer overflow:** Adds an explicit overflow check when updating balances.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Private_Bank
+{
+    mapping(address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked = false;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function Private_Bank(address _log)
+        public
+    {
+        require(_log != address(0));
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(msg.value > MinDeposit);
+
+        // Prevent integer overflow.
+        uint newBalance = balances[msg.sender] + msg.value;
+        require(newBalance >= balances[msg.sender]);
+
+        balances[msg.sender] = newBalance;
+
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+        public
+        nonReentrant
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        // Revert all state changes if the transfer fails.
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function()
+        public
+        payable
+    {
+        revert();
+    }
+}
+
+contract Log
+{
+    event Message(
+        address indexed Sender,
+        string Data,
+        uint Val,
+        uint Time
+    );
+
+    function AddMessage(
+        address _adr,
+        uint _val,
+        string _data
+    )
+        public
+    {
+        Message(_adr, _data, _val, now);
+    }
+}
+```
+
+**Important changes:**
+- The balance is deducted before transferring Ether.
+- The reentrancy lock prevents nested calls to both balance-modifying functions.
+- `History.push(LastMsg)` is eliminated entirely. Transaction history is available through blockchain event logs.
+- `CashOut()` is no longer payable.
+- Invalid deposits and direct Ether transfers revert, preventing uncredited deposits.
+- The original strict minimum deposit condition (`> 1 ether`) is preserved.
+
+The logging interface remains publicly callable, so applications should verify the originating transaction when interpreting logs. The contract has not been compiled or tested, as requested.

@@ -1,0 +1,37 @@
+# Fixed Contract
+
+The current patch is correct. A single `require` blocks the underflow and changes nothing else, so I'm keeping it as the final fix.
+
+```solidity
+pragma solidity ^0.4.11;
+
+contract IntegerOverflowMappingSym1 {
+    mapping(uint256 => uint256) map;
+
+    function init(uint256 k, uint256 v) public {
+        // Prevent unsigned integer underflow: map[k] - v must not wrap around.
+        require(v <= map[k]);
+        map[k] -= v;
+    }
+}
+```
+
+## Why this version
+
+- **Vulnerability removed:** In Solidity 0.4.x, `map[k] -= v` wraps around to about 2²⁵⁶ − 1 when `v > map[k]`. The `require(v <= map[k])` check reverts that case, so the stored value can never wrap.
+- **Honest behaviour unchanged:** Any call that previously did a valid subtraction (`v <= map[k]`, including `v == 0`) gives exactly the same result. Only calls that would have underflowed now revert.
+- **Interface unchanged:** The contract name and the `init(uint256,uint256)` signature are the same. There is no constructor, no events, and no new modifiers. The single added check is the minimum needed to stop the attack.
+
+## Why not the SafeMath alternative
+
+- It uses the `pure` keyword, which only exists from Solidity 0.4.17. Compiling with a 0.4.11 to 0.4.16 compiler, which the `^0.4.11` pragma permits, would fail.
+- A failed `assert` uses the `0xfe` invalid opcode. In pre-Byzantium semantics this consumes all remaining gas, while `require` refunds the unused gas. That makes `require` the better choice for input validation.
+
+## Suggested regression tests (local Hardhat)
+
+1. `init(k, 0)` on a fresh key succeeds, and `map[k]` stays `0`.
+2. `init(k, 1)` on a fresh key (`map[k] == 0`) reverts, so the underflow is blocked.
+3. `init(k, 2^256 - 1)` on a fresh key reverts.
+4. The function still works with any `k` (for example `0` or `2^256 - 1`) when `v == 0`.
+
+`map` is internal and nothing in this contract increments it, so every reachable value is `0`. Only the `v == 0` path can succeed, which matches the original contract's behaviour for every non-underflowing input.

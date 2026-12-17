@@ -1,0 +1,104 @@
+# Review of the current patch
+
+The current patch removes the reentrancy, but it also changes the contract's interface and behaviour in ways the task does not allow:
+
+| Change in the current patch | Problem |
+|---|---|
+| Constructor changed from `Private_Bank(address _log)` to `Private_Bank()` | Changes the constructor parameters. |
+| `Log.AddMessage` given an `onlyOwner` modifier | Adds a new precondition to `Log`. When the bank is deployed with an external `_log` it doesn't own, every `AddMessage` call reverts, so `Deposit` and `CashOut` revert too. |
+| `Deposit` changed from `if (msg.value > MinDeposit)` to `require(msg.value >= MinDeposit)` | Changes deposit rules. Exactly 1 ether is now credited, and too-small deposits revert instead of being accepted silently. |
+| `require(_am > 0)` added to `CashOut` | Adds a new precondition that isn't needed to stop the attack. |
+| `payable` removed from `CashOut` | Changes the public interface. |
+| `msg.sender.transfer(_am)` (2300 gas stipend) | Breaks honest contract wallets, such as multisigs or proxies, whose fallback needs more than 2300 gas. Honest users could withdraw with them before. |
+
+# How the fix works
+
+The root cause is the order of operations in `CashOut`. The original sends the Ether before reducing the balance, so a reentrant call still sees the old balance.
+
+The fix applies Checks-Effects-Interactions:
+1. **Check:** keep the original `if (_am <= balances[msg.sender])` check.
+2. **Effect:** reduce the balance before any external call.
+3. **Interaction:** send the Ether with `call`, then `require` that it succeeded.
+
+If a reentrant call reaches `CashOut`, it sees the already-reduced balance and cannot withdraw more than the user's real balance.
+
+If the transfer fails, `require` rolls back the whole transaction, including the balance deduction. The result matches the original "no deduction on failure" behaviour.
+
+Using `call` instead of `transfer` keeps honest contract wallets working. Everything else is unchanged from the original.
+
+# Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Private_Bank
+{
+    mapping (address => uint) public balances;
+    
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+    
+    function Private_Bank(address _log)
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    payable
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects: update state BEFORE the external call (Checks-Effects-Interactions)
+            balances[msg.sender]-=_am;
+
+            // Interaction: if the transfer fails, revert everything (including the deduction),
+            // which preserves the original "no deduction on failure" semantics.
+            require(msg.sender.call.value(_am)());
+
+            TransferLog.AddMessage(msg.sender,_am,"CashOut");
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

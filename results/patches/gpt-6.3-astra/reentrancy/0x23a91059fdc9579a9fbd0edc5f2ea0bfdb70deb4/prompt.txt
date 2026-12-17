@@ -1,0 +1,83 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+mapping (address => uint) public balances;
+
+uint public MinDeposit = 1 ether;
+
+Log TransferLog;
+
+function PrivateBank(address _log)
+{
+TransferLog = Log(_log);
+}
+
+function Deposit()
+public
+payable
+{
+if(msg.value >= MinDeposit)
+{
+balances[msg.sender]+=msg.value;
+TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+}
+}
+
+function CashOut(uint _am)
+{
+if(_am<=balances[msg.sender])
+{
+
+if(msg.sender.call.value(_am)())
+{
+balances[msg.sender]-=_am;
+TransferLog.AddMessage(msg.sender,_am,"CashOut");
+}
+}
+}
+
+function() public payable{}
+
+}
+
+contract Log
+{
+
+struct Message
+{
+address Sender;
+string  Data;
+uint Val;
+uint  Time;
+}
+
+Message[] public History;
+
+Message LastMsg;
+
+function AddMessage(address _adr,uint _val,string _data)
+public
+{
+LastMsg.Sender = _adr;
+LastMsg.Time = now;
+LastMsg.Val = _val;
+LastMsg.Data = _data;
+History.push(LastMsg);
+}
+}"
+Errors:
+- Log (shared/reentrancy/0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4.sol#50-75) contract sets array length with a user-controlled value:
+	- History.push(LastMsg) (shared/reentrancy/0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4.sol#72)
+
+- Reentrancy in PrivateBank.CashOut(uint256) (shared/reentrancy/0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4.sol#33-44):
+	External calls:
+	- msg.sender.call.value(_am)() (shared/reentrancy/0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4.sol#38)
+	State variables written after the call(s):
+	- balances[msg.sender] -= _am (shared/reentrancy/0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4.sol#40)
+	PrivateBank.balances (shared/reentrancy/0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4.sol#11) can be used in cross function reentrancies:
+	- PrivateBank.CashOut(uint256) (shared/reentrancy/0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4.sol#33-44)
+	- PrivateBank.Deposit() (shared/reentrancy/0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4.sol#22-31)
+	- PrivateBank.balances (shared/reentrancy/0x23a91059fdc9579a9fbd0edc5f2ea0bfdb70deb4.sol#11)
+

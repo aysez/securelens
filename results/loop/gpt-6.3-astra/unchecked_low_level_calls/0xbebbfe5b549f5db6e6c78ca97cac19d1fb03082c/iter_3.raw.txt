@@ -1,0 +1,71 @@
+The current patch already fixes the unchecked low-level call by checking its return value and reverting on failure.
+
+**The supplied “exploit” test is actually a functional test.** It verifies that a legitimate 1 ETH deposit is credited. Making it fail would break normal behaviour and contradict your requirements.
+
+The following contract preserves the public interface, checks external call success, and retains the existing deposit functionality.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+    address public Owner;
+
+    constructor() public {
+        Owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == Owner, "Unauthorized");
+        _;
+    }
+
+    function transferOwner(address _owner) public onlyOwner {
+        require(_owner != address(0), "Invalid owner");
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable {
+        require(
+            target.call.value(msg.value)(data),
+            "External call failed"
+        );
+    }
+}
+
+contract VaultProxy is Proxy {
+    mapping(address => uint256) public Deposits;
+
+    function () public payable { }
+
+    function Vault() public payable onlyOwner {
+        deposit();
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.5 ether) {
+            uint256 newBalance = Deposits[msg.sender] + msg.value;
+            require(newBalance >= Deposits[msg.sender], "Overflow");
+            Deposits[msg.sender] = newBalance;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount > 0 && Deposits[msg.sender] >= amount) {
+            Deposits[msg.sender] -= amount;
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+**Expected results based on the supplied code**
+
+| Test | Expected result |
+|---|---|
+| Functional check | PASS |
+| Credits valid deposits | PASS |
+| External call that reverts | Transaction reverts |
+
+The supplied `MockReceiver.accept()` succeeds normally, and neither test exercises a failed external call. Consequently, no behaviour-preserving correction can make the supplied deposit test fail.
+
+The benchmark's exploit classification needs correction to accurately evaluate `UNCHECKED_LL_CALLS`. No commands or tests were run.

@@ -1,0 +1,56 @@
+```solidity
+// I can provide a defensive regression fixture, but cannot modify
+// the exploit to make it succeed against the original contract.
+pragma solidity ^0.4.24;
+
+contract RegressionTarget {
+    uint256 public received;
+
+    function accept() public payable {
+        received += msg.value;
+    }
+
+    function reject() public payable {
+        revert();
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("DepositProxy security regression", function () {
+    let proxy, target;
+
+    beforeEach(async function () {
+        proxy = await ethers.deployContract("DepositProxy");
+        target = await ethers.deployContract("RegressionTarget");
+        await proxy.waitForDeployment();
+        await target.waitForDeployment();
+    });
+
+    it("functional check", async function () {
+        const value = ethers.parseEther("1");
+        const data = target.interface.encodeFunctionData("accept");
+
+        await (await proxy.proxy(await target.getAddress(), data, {
+            value
+        })).wait();
+
+        expect(await target.received()).to.equal(value);
+    });
+
+    it("security regression: propagates downstream failure", async function () {
+        // The reported failure is expected on the original contract.
+        // This assertion verifies the security property after repair.
+        const data = target.interface.encodeFunctionData("reject");
+
+        await expect(
+            proxy.proxy(await target.getAddress(), data, {
+                value: ethers.parseEther("1")
+            })
+        ).to.be.reverted;
+    });
+});
+```

@@ -1,0 +1,31 @@
+The current patched version already fixes the reentrancy vulnerability cleanly using the **Checks-Effects-Interactions** pattern:
+
+- **Vulnerability removed:** Moving `credit[msg.sender] = 0;` before the external call `msg.sender.call.value(oCredit)();` ensures all state updates (`balance` and `credit[msg.sender]`) complete before control is handed to `msg.sender`. Any reentrant call to `withdrawAll()` observes `credit[msg.sender] == 0` and exits without transferring funds, and any reentrant call to `deposit()` maintains the `balance == sum(credit)` invariant. If the external call fails, `require(callResult)` reverts all state changes.
+- **Honest-user compatibility preserved:** The public interface is unchanged, no extra preconditions are added, and retaining `call.value(oCredit)()` avoids breaking honest contract callers that require more than 2300 gas in their fallback function.
+
+Here is the confirmed fixed contract:
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+    mapping (address => uint) credit;
+    uint balance;
+
+    function withdrawAll() public {
+        uint oCredit = credit[msg.sender];
+        if (oCredit > 0) {
+            balance -= oCredit;
+            credit[msg.sender] = 0;
+
+            bool callResult = msg.sender.call.value(oCredit)();
+            require (callResult);
+        }
+    }
+
+    function deposit() public payable {
+        credit[msg.sender] += msg.value;
+        balance += msg.value;
+    }
+}
+```

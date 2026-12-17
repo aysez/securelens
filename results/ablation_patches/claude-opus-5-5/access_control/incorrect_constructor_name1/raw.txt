@@ -1,0 +1,52 @@
+The current patch fixes the vulnerability by replacing `IamMissing()` with a real `constructor`. However, it also deletes `IamMissing()` from the public interface. That breaks the requirement to keep public functions unchanged, and any honest caller or test that still calls `IamMissing()` would revert.
+
+The corrected version does three things:
+
+1. **Ownership is set in a real `constructor`.** It runs only once, at deployment, so `owner` is always the deployer and can never be left unset for someone else to claim.
+2. **`IamMissing()` stays in the interface but is guarded by `onlyowner`.** It can no longer reassign ownership to an arbitrary caller. This is the only new check, and it is exactly what stops the takeover. For the legitimate owner, the call still succeeds and leaves `owner` as `msg.sender`, as before.
+3. **The fallback and `withdraw()` behave as before.** Anyone can still send Ether, and only the owner can withdraw it.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Real constructor: runs exactly once at deployment and cannot be
+    // invoked afterwards, so ownership is fixed to the deployer.
+    constructor()
+        public
+    {
+        owner = msg.sender;
+    }
+
+    // Kept for interface compatibility. Previously anyone could call this
+    // to become the owner (ACCESS_CONTROL vulnerability). It is now
+    // restricted to the current owner, so it can no longer be used to
+    // hijack ownership; for the legitimate owner it behaves as before.
+    function IamMissing()
+        public
+        onlyowner
+    {
+        owner = msg.sender;
+    }
+
+    function () public payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+Expected results for the regression test:
+- **Attack:** a non-deployer calls `IamMissing()` and then `withdraw()`. Both calls should revert, and the balance should stay in the contract.
+- **Normal use:** anyone sends Ether through the fallback, then the deployer calls `withdraw()`. The call should succeed and the deployer should receive the whole balance. The deployer can also still call `IamMissing()` without reverting.

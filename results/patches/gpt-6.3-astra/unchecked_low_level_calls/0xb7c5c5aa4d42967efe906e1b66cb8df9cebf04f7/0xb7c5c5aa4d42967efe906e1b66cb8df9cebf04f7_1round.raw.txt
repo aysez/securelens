@@ -1,0 +1,29 @@
+```solidity
+pragma solidity ^0.4.23;
+
+contract keepMyEther {
+    mapping(address => uint256) public balances;
+
+    function () public payable {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw() public {
+        uint256 amount = balances[msg.sender];
+        require(amount > 0, "Insufficient balance");
+
+        // Update state before the external call.
+        balances[msg.sender] = 0;
+
+        // Check the return value and revert on failure.
+        require(msg.sender.call.value(amount)(), "Transfer failed");
+    }
+}
+```
+
+**Vulnerabilities fixed**
+
+- **Reentrancy:** Applies the Checks-Effects-Interactions pattern by resetting the balance before transferring Ether, preventing repeated withdrawals of the same funds.
+- **Unchecked low-level call:** Uses `require()` to verify the transfer succeeds. If it fails, the transaction reverts and restores the original balance.
+
+The contract retains Solidity `^0.4.23` compatibility and the original deposit and withdrawal functionality.

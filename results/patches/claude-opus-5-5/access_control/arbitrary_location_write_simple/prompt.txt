@@ -1,0 +1,42 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.25;
+
+contract Wallet {
+uint[] private bonusCodes;
+address private owner;
+
+constructor() public {
+bonusCodes = new uint[](0);
+owner = msg.sender;
+}
+
+function () public payable {
+}
+
+function PushBonusCode(uint c) public {
+bonusCodes.push(c);
+}
+
+function PopBonusCode() public {
+
+require(0 <= bonusCodes.length); 
+bonusCodes.length--; 
+}
+
+function UpdateBonusCodeAt(uint idx, uint c) public {
+require(idx < bonusCodes.length);
+bonusCodes[idx] = c; 
+}
+
+function Destroy() public {
+require(msg.sender == owner);
+selfdestruct(msg.sender);
+}
+}"
+Errors:
+- Wallet (shared/access_control/arbitrary_location_write_simple.sol#9-40) contract sets array length with a user-controlled value:
+	- bonusCodes.push(c) (shared/access_control/arbitrary_location_write_simple.sol#22)
+
+- Wallet.PopBonusCode() (shared/access_control/arbitrary_location_write_simple.sol#25-29) contains a tautology or contradiction:
+	- require(bool)(0 <= bonusCodes.length) (shared/access_control/arbitrary_location_write_simple.sol#27)
+

@@ -1,0 +1,6 @@
+{"model": "gemini-4-neon-medium", "contract": "ether_lotto", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:37:16"}
+{"model": "gemini-4-neon-medium", "contract": "ether_lotto", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:38:15"}
+{"model": "gemini-4-neon-medium", "contract": "roulette", "phase": "repair", "iter": 0, "status": "ran", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:38:17"}
+{"model": "gemini-4-neon-medium", "contract": "roulette", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:38:56"}
+{"model": "gemini-4-neon-medium", "contract": "timed_crowdsale", "phase": "repair", "iter": 0, "status": "ran", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:38:58"}
+{"model": "gemini-4-neon-medium", "contract": "timed_crowdsale", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:39:17"}

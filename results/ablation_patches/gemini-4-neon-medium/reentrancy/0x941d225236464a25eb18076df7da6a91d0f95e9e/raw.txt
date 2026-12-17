@@ -1,0 +1,98 @@
+### Review of the Current Patched Version
+
+The current patched version fixes the reentrancy bug, but introduces several regressions and unnecessary interface changes:
+
+1. **Added new preconditions in `Deposit` and `CashOut`**: Replacing the original `if` guards with `require(msg.value > MinDeposit)` and `require(_am > 0 && _am <= balances[msg.sender] && block.number > lastBlock)` causes calls that previously succeeded as no-ops (e.g., `CashOut(0)`, depositing `<= MinDeposit`, or calling `CashOut` in the same block) to revert.
+2. **Removed `payable` from `CashOut`**: The original `CashOut(uint _am)` is `public payable`; removing `payable` changes the public ABI.
+3. **Switched to `msg.sender.transfer(_am)`**: The 2300-gas stipend can break honest contract callers whose fallback functions need more gas, and reverts on failure instead of returning `false`.
+4. **Changed `Log`'s public interface**: `Log` was not vulnerable, yet `History` was changed from `Message[] public` to `mapping (uint => Message) public`, and a new `HistoryCount` state variable and `MessageLogged` event were added.
+
+### Fixes Applied
+
+- **Checks-Effects-Interactions + reentrancy lock in `ETH_FUND.CashOut`**: Deduct `balances[msg.sender]` before the external `msg.sender.call.value(_am)()` (restoring it if the call returns `false`) and guard `CashOut` with a `private` `locked` flag so reentrant calls are rejected while honest callers (including smart contract receivers) work as before.
+- **Preserved original control flow and interface**: Restored `if` checks in `Deposit` and `CashOut`, kept `CashOut` `public payable`, updated `lastBlock` before the external `TransferLog.AddMessage` call in `Deposit`, and restored `Log` to its original implementation.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_FUND
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    uint lastBlock;
+
+    bool private locked;
+
+    function ETH_FUND(address _log)
+    public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        if (msg.value > MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            lastBlock = block.number;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    payable
+    {
+        require(!locked);
+        if (_am <= balances[msg.sender] && block.number > lastBlock)
+        {
+            locked = true;
+            balances[msg.sender] -= _am;
+            if (msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender, _am, "CashOut");
+            }
+            else
+            {
+                balances[msg.sender] += _am;
+            }
+            locked = false;
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

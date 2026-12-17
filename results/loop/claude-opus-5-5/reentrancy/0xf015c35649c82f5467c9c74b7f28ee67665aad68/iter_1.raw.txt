@@ -1,0 +1,117 @@
+The functional test failed because the patch changed the deployment interface. The test deploys `Log` itself and passes its address into `MY_BANK`'s constructor. The previous patch removed that constructor parameter, which caused the `invalid overrides parameter` error. It also restricted `Log.AddMessage` to an owner, which would have broken logging.
+
+This version keeps the original interface (`MY_BANK(address log)`, `Collect` still `payable`, `Log` unchanged). It fixes only the reentrancy:
+
+1. **Checks-effects-interactions:** the balance is reduced *before* the external call.
+2. **Reentrancy guard on `Collect`:** a nested call to `Collect` reverts.
+3. **Restore on failure:** if the transfer fails, the balance is restored, matching the original behaviour where a failed call left the balance untouched.
+
+No other preconditions are added, so honest deposits and withdrawals work as before.
+
+```solidity
+/*
+ * @source: etherscan.io 
+ * @author: -
+ * @vulnerable_at_lines: 29 (fixed)
+ */
+
+pragma solidity ^0.4.25;
+
+contract MY_BANK
+{
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime>now?_unlockTime:now;
+        LogFile.AddMessage(msg.sender,msg.value,"Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if( acc.balance>=MinSum && acc.balance>=_am && now>acc.unlockTime)
+        {
+            // Effects before interaction
+            acc.balance -= _am;
+
+            if(msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender,_am,"Collect");
+            }
+            else
+            {
+                // Transfer failed: restore balance (same outcome as original on failure)
+                acc.balance += _am;
+            }
+        }
+    }
+
+    function() 
+    public 
+    payable
+    {
+        Put(0);
+    }
+
+    struct Holder   
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;    
+
+    function MY_BANK(address log) public{
+        LogFile = Log(log);
+    }
+}
+
+
+contract Log 
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Expected test results:**
+- **Functional check:** the user deposits 2 ETH, waits 60 seconds, and calls `Collect(2 ETH)`. The checks pass, the balance is reduced, the call succeeds, and the bank ends with 0. The user receives exactly the amount minus gas. This should now pass.
+- **Exploit:** the attacker's fallback calls `Collect` again while `locked` is true. That nested call reverts, so the fallback reverts and the outer `call` returns false. The attacker's balance is restored and no ETH leaves the bank. The attacker ends with 0 (its 1 ETH stays deposited), so `stolen > invest` fails and the exploit is blocked.

@@ -1,0 +1,26 @@
+To fix the unprotected `selfdestruct` vulnerability, restrict `sudicideAnyone()` so only the contract owner can invoke it:
+
+```solidity
+pragma solidity ^0.4.0;
+
+contract SimpleSuicide {
+  address owner;
+
+  function SimpleSuicide() public {
+    owner = msg.sender;
+  }
+
+  modifier onlyOwner() {
+    require(msg.sender == owner);
+    _;
+  }
+
+  function sudicideAnyone() public onlyOwner {
+    selfdestruct(owner);
+  }
+}
+```
+
+### What changed
+- Stored the deployer's address in `owner` during contract creation.
+- Added an `onlyOwner` modifier with `require(msg.sender == owner)` and applied it to `sudicideAnyone()` so unauthorized callers cannot destroy the contract.

@@ -1,0 +1,3 @@
+{"model": "gemini-4-neon-medium", "contract": "crypto_roulette", "phase": "repair", "iter": 0, "status": "ran", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:36:49"}
+{"model": "gemini-4-neon-medium", "contract": "crypto_roulette", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:37:12"}
+{"model": "gemini-4-neon-medium", "contract": "name_registrar", "phase": "repair", "iter": 0, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:37:14"}

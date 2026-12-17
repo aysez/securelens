@@ -1,0 +1,40 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract DosAuction {
+    address public currentFrontrunner;
+    uint public currentBid;
+
+    mapping(address => uint) public pendingReturns;
+
+    function bid() public payable {
+        require(msg.value > currentBid);
+
+        address previousBidder = currentFrontrunner;
+        uint previousBid = currentBid;
+
+        currentFrontrunner = msg.sender;
+        currentBid = msg.value;
+
+        if (previousBidder != address(0)) {
+            if (!previousBidder.send(previousBid)) {
+                pendingReturns[previousBidder] += previousBid;
+            }
+        }
+    }
+
+    function withdraw() public {
+        uint amount = pendingReturns[msg.sender];
+        require(amount > 0);
+
+        pendingReturns[msg.sender] = 0;
+        msg.sender.transfer(amount);
+    }
+}
+```
+
+**The supplied patch already addresses the described denial-of-service vulnerability.** A failed refund cannot revert the incoming bid, and successful refunds remain immediate.
+
+The supplied tests contain no exploit test. The `AuctionBidder` contract accepts refunds, and the second test verifies legitimate rejection of equal and lower bids. Both tests should pass.
+
+Consequently, there is no justified additional contract change that would make either supplied test fail while preserving the required behavior. The missing exploit test or its failure criteria are needed to determine why the benchmark reports a successful attack.

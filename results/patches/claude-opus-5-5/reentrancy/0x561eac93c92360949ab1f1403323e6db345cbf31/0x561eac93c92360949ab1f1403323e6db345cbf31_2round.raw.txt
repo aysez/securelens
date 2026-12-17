@@ -1,0 +1,154 @@
+# Fixed Contract
+
+## Vulnerabilities
+
+1. **Reentrancy in `Collect`:** The contract sends Ether with `msg.sender.call.value(_am)()` before it reduces `balances[msg.sender]`. A malicious contract can re-enter `Collect` from its fallback function and withdraw repeatedly against the same balance.
+2. **Unprotected initialization:** Anyone can call `SetMinSum`, `SetLogFile` and `Initialized`. An attacker could point `Log` to a malicious contract, which is a common honeypot pattern. These functions should be restricted to the owner.
+3. **Unbounded `History` array:** `History.push` grows on every deposit or withdrawal, so storage grows without limit. The log is now restricted so only the bank contract can write to it, and it has no user-controlled length manipulation.
+
+## Fixed Code
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract BANK_SAFE
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function BANK_SAFE() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]); // overflow check
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects before interactions (Checks-Effects-Interactions)
+        balances[msg.sender] -= _am;
+
+        // transfer forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public bank;
+
+    modifier onlyBank() {
+        require(msg.sender == bank);
+        _;
+    }
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    function SetBank(address _bank) public {
+        require(msg.sender == owner);
+        require(bank == address(0));   // can only be set once
+        require(_bank != address(0));
+        bank = _bank;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyBank
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Changes
+
+- **Checks-Effects-Interactions:** The balance is now deducted before any Ether is sent, so re-entering `Collect` finds the reduced balance.
+- **`transfer` instead of `call.value`:** `transfer` forwards only 2300 gas, which blocks reentrancy, and it reverts automatically on failure, which restores the balance.
+- **`Collect` is no longer `payable`:** Ether sent to it would have been locked and not credited.
+- **Owner-only setup:** `SetMinSum`, `SetLogFile` and `Initialized` can now only be called by the deployer.
+- **Restricted log writes:** Only the registered bank contract can call `LogFile.AddMessage`, so outside callers cannot spam or grow `History`.
+- **`throw` replaced by `require`:** This is clearer and is the recommended pattern.
+- **Deposit overflow check:** Added for the pre-0.8 compiler, which does not check arithmetic overflow.
+
+## Deployment Order
+
+1. Deploy `LogFile`.
+2. Deploy `BANK_SAFE`.
+3. Call `LogFile.SetBank(bankAddress)`.
+4. Call `BANK_SAFE.SetLogFile(logAddress)` and `SetMinSum(...)`.
+5. Call `BANK_SAFE.Initialized()`.

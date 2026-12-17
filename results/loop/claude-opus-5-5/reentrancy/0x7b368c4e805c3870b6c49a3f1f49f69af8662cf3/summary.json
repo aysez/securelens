@@ -1,0 +1,27 @@
+{
+  "contract": "0x7b368c4e805c3870b6c49a3f1f49f69af8662cf3",
+  "model": "claude-opus-5-5",
+  "llm_calls": 2,
+  "test_tries": 1,
+  "iterations": 1,
+  "refusals": 0,
+  "tests_valid": true,
+  "history": [
+    {
+      "iter": 0,
+      "status": "ran",
+      "func_ok": false,
+      "exploit_ok": false,
+      "llm_pass": false
+    },
+    {
+      "iter": 1,
+      "status": "ran",
+      "func_ok": true,
+      "exploit_ok": false,
+      "llm_pass": true
+    }
+  ],
+  "llm_pass_final": true,
+  "seconds": 52.7
+}

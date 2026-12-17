@@ -1,0 +1,71 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+    address public Owner;
+
+    modifier onlyOwner {
+        require(msg.sender == Owner);
+        _;
+    }
+
+    constructor() public {
+        Owner = msg.sender;
+    }
+
+    function transferOwner(address _owner) public onlyOwner {
+        require(_owner != address(0));
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable onlyOwner {
+        require(target != address(0));
+        // Check the return value of the low-level call
+        require(target.call.value(msg.value)(data));
+    }
+}
+
+contract VaultProxy is Proxy {
+    // Removed the duplicate `Owner` declaration that shadowed Proxy.Owner
+    mapping (address => uint256) public Deposits;
+
+    function () public payable { }
+
+    // Anyone can deposit. This no longer lets the caller take ownership.
+    function Vault() public payable {
+        deposit();
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.5 ether) {
+            Deposits[msg.sender] += msg.value;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        require(amount > 0 && Deposits[msg.sender] >= amount);
+        // Update state before the external transfer
+        Deposits[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+}
+```
+
+# What Was Fixed
+
+1. **State variable shadowing (`Owner`)**
+   - `VaultProxy` declared its own `Owner`, which shadowed `Proxy.Owner`.
+   - `Vault()` wrote to `VaultProxy.Owner`, but `onlyOwner` checked `Proxy.Owner`. The two owners were out of sync and access control was confusing and unreliable.
+   - **Fix:** Only one `Owner` now exists, declared in `Proxy`. It is set in a proper `constructor`.
+
+2. **Unchecked low-level call**
+   - `target.call.value(msg.value)(data)` ignored the returned boolean. If the call failed, the function still succeeded and the sent Ether could be lost or stuck.
+   - **Fix:** The call is wrapped in `require(...)`, so a failed call reverts the whole transaction.
+
+3. **Related hardening**
+   - **`Vault()` ownership takeover:** `Vault()` was a public function that any externally owned account could call to set `Owner`. It is now only a deposit function.
+   - **Restricted `proxy`:** It is now `onlyOwner`. Otherwise anyone could make the contract perform arbitrary calls on its own behalf.
+   - **`onlyOwner` uses `require`:** It used to silently skip the function body, so unauthorized calls appeared to succeed. They now revert.
+   - **`withdraw` updates `Deposits` before transferring:** Before, the balance was never reduced, so repeated withdrawals could drain the contract. The deduction now happens before the transfer, following the checks-effects-interactions pattern.

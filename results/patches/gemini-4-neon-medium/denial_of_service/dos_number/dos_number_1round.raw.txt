@@ -1,0 +1,66 @@
+### Vulnerability
+
+The contract is vulnerable to **Denial of Service (DoS) with Block Gas Limit (SWC-128)**:
+
+1. **Unbounded array deletion in `clearDOS()`**: Executing `array = new uint[](0);` clears every storage slot of `array` in a single transaction. Because `require(numElements > 1500)` enforces a large array size, this operation can exceed the block gas limit and permanently fail.
+2. **Unbounded loop in `insertNnumbers()`**: Allowing an arbitrary `numbers` value lets a single transaction loop too many times and run out of gas.
+
+### Fix
+
+- Bound `insertNnumbers()` with a `MAX_BATCH_SIZE` limit so each call uses bounded gas.
+- Remove the unbounded `clearDOS()` function. Use `clear()` for O(1) logical clearing (reusing existing storage slots), and use a bounded `clearBatch()` function if storage slots need to be reclaimed incrementally across multiple transactions.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosNumber {
+
+    uint public constant MAX_BATCH_SIZE = 100;
+
+    uint numElements = 0;
+    uint[] array;
+
+    function insertNnumbers(uint value, uint numbers) public {
+        require(numbers <= MAX_BATCH_SIZE, "Batch size exceeds limit");
+
+        for (uint i = 0; i < numbers; i++) {
+            if (numElements == array.length) {
+                array.length += 1;
+            }
+            array[numElements++] = value;
+        }
+    }
+
+    function clear() public {
+        require(numElements > 1500, "Not enough elements to clear");
+        numElements = 0;
+    }
+
+    function clearBatch(uint batchSize) public {
+        require(batchSize <= MAX_BATCH_SIZE, "Batch size exceeds limit");
+
+        uint toClear = batchSize;
+        if (toClear > array.length) {
+            toClear = array.length;
+        }
+
+        for (uint i = 0; i < toClear; i++) {
+            array.length -= 1;
+        }
+
+        if (numElements > array.length) {
+            numElements = array.length;
+        }
+    }
+
+    function getLengthArray() public view returns (uint) {
+        return numElements;
+    }
+
+    function getRealLengthArray() public view returns (uint) {
+        return array.length;
+    }
+}
+```

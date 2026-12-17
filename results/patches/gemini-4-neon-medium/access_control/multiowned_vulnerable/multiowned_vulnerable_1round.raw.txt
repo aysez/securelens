@@ -1,0 +1,55 @@
+### Vulnerability
+
+The `newOwner` function is missing the `onlyOwner` modifier. Because it is `external` with no access control, any attacker can call `newOwner(attackerAddress)` to register themselves as an owner and then call `withdrawAll()` to drain the contract's balance.
+
+Additionally, `newOwner` does not check whether `_owner` is already registered (`owners[_owner] == 0`), which would allow a non-root owner to overwrite `owners[root]` with their own address and then delete `root` via `deleteOwner(root)`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract MultiOwnable {
+    address public root;
+    mapping (address => address) public owners;
+
+    constructor() public {
+        root = msg.sender;
+        owners[root] = root;
+    }
+
+    modifier onlyOwner() {
+        require(owners[msg.sender] != 0);
+        _;
+    }
+
+    function newOwner(address _owner) onlyOwner external returns (bool) {
+        require(_owner != 0);
+        require(owners[_owner] == 0);
+        owners[_owner] = msg.sender;
+        return true;
+    }
+
+    function deleteOwner(address _owner) onlyOwner external returns (bool) {
+        require(_owner != root);
+        require(owners[_owner] == msg.sender || (owners[_owner] != 0 && msg.sender == root));
+        owners[_owner] = 0;
+        return true;
+    }
+}
+
+contract TestContract is MultiOwnable {
+    function withdrawAll() public onlyOwner {
+        msg.sender.transfer(address(this).balance);
+    }
+
+    function() public payable {
+    }
+}
+```
+
+### Summary of Fixes
+1. **Added `onlyOwner` to `newOwner`**: Restricts adding new owners to existing owners only.
+2. **Added `require(owners[_owner] == 0)` to `newOwner`**: Prevents existing owners from overwriting another owner's (or `root`'s) parent entry.
+3. **Added `require(_owner != root)` to `deleteOwner`**: Prevents the `root` owner from being deleted.
+4. **Explicit visibility & `address(this).balance`**: Added `public` to `withdrawAll` and the fallback function, and replaced deprecated `this.balance` with `address(this).balance`.

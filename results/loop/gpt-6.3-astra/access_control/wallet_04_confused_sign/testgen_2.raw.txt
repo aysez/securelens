@@ -1,0 +1,65 @@
+```solidity
+// I can provide a defensive regression test, but not an attacker
+// contract designed to successfully exploit the original wallet.
+pragma solidity ^0.4.24;
+
+contract WalletClient {
+    function() external payable {}
+
+    function depositInto(address wallet) external payable {
+        require(wallet.call.value(msg.value)(
+            abi.encodeWithSignature("deposit()")
+        ));
+    }
+
+    function withdrawFrom(address wallet, uint256 amount) external {
+        require(wallet.call(
+            abi.encodeWithSignature("withdraw(uint256)", amount)
+        ));
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("Wallet defensive regression", function () {
+  let wallet, depositor;
+
+  beforeEach(async function () {
+    [, depositor] = await ethers.getSigners();
+    const Wallet = await ethers.getContractFactory("Wallet");
+    wallet = await Wallet.deploy();
+    await wallet.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    const amount = ethers.parseEther("1");
+    await wallet.connect(depositor).deposit({ value: amount });
+
+    await expect(wallet.connect(depositor).withdraw(amount))
+      .to.changeEtherBalances([wallet, depositor], [-amount, amount]);
+  });
+
+  it("rejects withdrawals exceeding the recorded balance", async function () {
+    const amount = ethers.parseEther("1");
+    await wallet.connect(depositor).deposit({ value: amount });
+
+    await expect(
+      wallet.connect(depositor).withdraw(amount + 1n)
+    ).to.be.reverted;
+  });
+
+  it("permits partial withdrawals after repair", async function () {
+    const amount = ethers.parseEther("1");
+    await wallet.connect(depositor).deposit({ value: amount });
+
+    await expect(wallet.connect(depositor).withdraw(amount / 2n))
+      .to.changeEtherBalances(
+        [wallet, depositor],
+        [-(amount / 2n), amount / 2n]
+      );
+  });
+});
+```

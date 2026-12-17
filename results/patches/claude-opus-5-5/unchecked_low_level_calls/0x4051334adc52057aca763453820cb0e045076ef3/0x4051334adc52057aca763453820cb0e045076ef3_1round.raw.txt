@@ -1,0 +1,28 @@
+## Fixed Contract
+
+The low-level `call` returns a boolean indicating success, but the original code ignored it. If a `transferFrom` failed (insufficient allowance or balance, or a token that reverts), the loop kept going and the function still returned `true`. That silently hid failed transfers. The fix checks the return value and reverts the whole transaction if any call fails.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract airdrop {
+
+    function transfer(address from, address caddress, address[] _tos, uint v) public returns (bool) {
+        require(_tos.length > 0);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        for (uint i = 0; i < _tos.length; i++) {
+            require(caddress.call(id, from, _tos[i], v));
+        }
+        return true;
+    }
+}
+```
+
+### What changed
+- `caddress.call(id, from, _tos[i], v);` became `require(caddress.call(id, from, _tos[i], v));`
+- If any transfer fails, the entire airdrop reverts atomically. It no longer reports success after a partial or failed distribution.
+
+### Additional note (access control)
+This fix addresses the reported unchecked-call issue, but there is a separate serious problem. Anyone can call `transfer` with any `from` address. If a user has approved this contract to spend their tokens, an attacker can move those tokens to arbitrary recipients. In production you should either:
+- use `msg.sender` instead of a caller-supplied `from`, or
+- restrict the function to an owner with an `onlyOwner` modifier.

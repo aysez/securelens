@@ -1,0 +1,40 @@
+### Vulnerabilities Identified
+
+1. **Unprotected Initialization (`initWallet`)**: `initWallet()` is a `public` function that anyone can call at any time to overwrite `creator` with their own address, and then call `migrateTo()` to drain all funds from the contract. Replacing it with a `constructor()` ensures `creator` is set once at deployment.
+2. **Checks-Effects-Interactions Violation (`withdraw`)**: `balances[msg.sender]` is updated after `msg.sender.transfer(amount)`. Updating state before external calls prevents reentrancy risks.
+3. **Additional Hardening**:
+   - Replaced `assert` with `require` in `deposit()` so invalid/zero-value calls do not consume all gas.
+   - Replaced deprecated `this.balance` with `address(this).balance` and added a zero-address check in `migrateTo()`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        require(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        require(to != address(0));
+        to.transfer(address(this).balance);
+    }
+}
+```

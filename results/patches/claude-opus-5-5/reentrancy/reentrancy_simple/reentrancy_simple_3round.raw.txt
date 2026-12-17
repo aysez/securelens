@@ -1,0 +1,41 @@
+The vulnerability is a classic **reentrancy** bug. `withdrawBalance()` sends Ether with `msg.sender.call.value(...)()` *before* setting the balance to zero. A malicious contract's fallback function can call `withdrawBalance()` again while its balance is still unchanged, and drain the contract.
+
+The fix applies the **Checks-Effects-Interactions** pattern. The balance is read into a local variable and zeroed out before the external call. If the call fails, `throw` reverts the whole transaction, including the zeroing, so no funds are lost.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Reentrance {
+    mapping (address => uint) userBalance;
+
+    function getBalance(address u) constant returns(uint){
+        return userBalance[u];
+    }
+
+    function addToBalance() payable{
+        userBalance[msg.sender] += msg.value;
+    }
+
+    function withdrawBalance(){
+        // Checks
+        uint amount = userBalance[msg.sender];
+
+        // Effects: update state BEFORE the external call
+        userBalance[msg.sender] = 0;
+
+        // Interactions: external call last
+        if( ! (msg.sender.call.value(amount)() ) ){
+            throw;
+        }
+    }
+}
+```
+
+**Why this works:**
+- The balance is zeroed before any external code runs. A reentrant call to `withdrawBalance()` therefore sees `userBalance[msg.sender] == 0` and sends nothing.
+- Cross-function reentrancy through `getBalance` or `addToBalance` is also neutralized, because the state is already consistent when control passes to the caller.
+- If the transfer fails, `throw` reverts everything, so the user's balance is restored.
+
+**Optional extra hardening:**
+- Use `msg.sender.transfer(amount)` instead of `call.value`. It forwards only 2300 gas and throws on failure. This is a common choice in 0.4.x, but it can break recipients whose fallback functions need more gas.
+- Add a reentrancy guard (mutex) modifier for defense in depth.

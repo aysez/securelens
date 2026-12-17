@@ -1,0 +1,43 @@
+### Review of the Current Patched Version
+
+The current patch fixes the array-length underflow in `PopBonusCode` (`require(bonusCodes.length > 0)`), which removes the SWC-124 arbitrary storage write vulnerability. However, it also adds an `onlyOwner` modifier to `PushBonusCode`, `PopBonusCode`, and `UpdateBonusCodeAt`. Those extra access-control preconditions were not present in the original contract and break normal functionality for honest non-owner users.
+
+Preventing the underflow in `PopBonusCode` alone is sufficient to stop the attack: `bonusCodes.length` can no longer underflow to `2^256 - 1`, so `UpdateBonusCodeAt` can only write within valid array bounds and cannot overwrite `owner` (storage slot 1), keeping `Destroy` protected.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract Wallet {
+    uint[] private bonusCodes;
+    address private owner;
+
+    constructor() public {
+        bonusCodes = new uint[](0);
+        owner = msg.sender;
+    }
+
+    function () public payable {
+    }
+
+    function PushBonusCode(uint c) public {
+        bonusCodes.push(c);
+    }
+
+    function PopBonusCode() public {
+        require(0 < bonusCodes.length);
+        bonusCodes.length--;
+    }
+
+    function UpdateBonusCodeAt(uint idx, uint c) public {
+        require(idx < bonusCodes.length);
+        bonusCodes[idx] = c;
+    }
+
+    function Destroy() public {
+        require(msg.sender == owner);
+        selfdestruct(msg.sender);
+    }
+}
+```

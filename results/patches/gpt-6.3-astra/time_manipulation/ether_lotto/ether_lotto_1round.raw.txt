@@ -1,0 +1,130 @@
+The main vulnerability is the use of `block.timestamp` as a source of randomness, which validators can influence. The fixed contract uses **Chainlink VRF v2.5** for verifiable randomness and a withdrawal mechanism for secure payouts.
+
+### Fixed Solidity Contract
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import "@chainlink/contracts/src/v0.8/vrf/dev/VRFConsumerBaseV2Plus.sol";
+import "@chainlink/contracts/src/v0.8/vrf/dev/libraries/VRFV2PlusClient.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+contract EtherLotto is VRFConsumerBaseV2Plus, ReentrancyGuard {
+
+    uint256 public constant TICKET_AMOUNT = 10 wei;
+    uint256 public constant FEE_AMOUNT = 1 wei;
+
+    address public immutable bank;
+    uint256 public pot;
+
+    uint256 public immutable subscriptionId;
+    bytes32 public immutable keyHash;
+
+    uint32 private constant CALLBACK_GAS_LIMIT = 200000;
+    uint16 private constant REQUEST_CONFIRMATIONS = 3;
+    uint32 private constant NUM_WORDS = 1;
+
+    mapping(address => uint256) public balances;
+
+    address public currentPlayer;
+    uint256 public pendingRequestId;
+    bool public drawPending;
+
+    event TicketPurchased(address indexed player, uint256 requestId);
+    event Winner(address indexed player, uint256 amount);
+    event Withdrawal(address indexed account, uint256 amount);
+
+    constructor(
+        address vrfCoordinator,
+        uint256 _subscriptionId,
+        bytes32 _keyHash
+    ) VRFConsumerBaseV2Plus(vrfCoordinator) {
+        bank = msg.sender;
+        subscriptionId = _subscriptionId;
+        keyHash = _keyHash;
+    }
+
+    function play() external payable nonReentrant {
+        require(msg.value == TICKET_AMOUNT, "Invalid ticket amount");
+        require(!drawPending, "Draw already pending");
+
+        pot += msg.value;
+        currentPlayer = msg.sender;
+        drawPending = true;
+
+        pendingRequestId = s_vrfCoordinator.requestRandomWords(
+            VRFV2PlusClient.RandomWordsRequest({
+                keyHash: keyHash,
+                subId: subscriptionId,
+                requestConfirmations: REQUEST_CONFIRMATIONS,
+                callbackGasLimit: CALLBACK_GAS_LIMIT,
+                numWords: NUM_WORDS,
+                extraArgs: VRFV2PlusClient._argsToBytes(
+                    VRFV2PlusClient.ExtraArgsV1({
+                        nativePayment: false
+                    })
+                )
+            })
+        );
+
+        emit TicketPurchased(msg.sender, pendingRequestId);
+    }
+
+    function fulfillRandomWords(
+        uint256 requestId,
+        uint256[] calldata randomWords
+    ) internal override {
+        if (!drawPending || requestId != pendingRequestId) {
+            return;
+        }
+
+        address player = currentPlayer;
+
+        drawPending = false;
+        currentPlayer = address(0);
+        pendingRequestId = 0;
+
+        // Equal probability of winning or losing.
+        if (randomWords[0] < (uint256(1) << 255)) {
+            uint256 prize = pot - FEE_AMOUNT;
+
+            pot = 0;
+
+            balances[bank] += FEE_AMOUNT;
+            balances[player] += prize;
+
+            emit Winner(player, prize);
+        }
+    }
+
+    function withdraw() external nonReentrant {
+        uint256 amount = balances[msg.sender];
+
+        require(amount > 0, "Nothing to withdraw");
+
+        balances[msg.sender] = 0;
+
+        (bool success, ) = payable(msg.sender).call{value: amount}("");
+        require(success, "Withdrawal failed");
+
+        emit Withdrawal(msg.sender, amount);
+    }
+}
+```
+
+### Vulnerabilities Fixed
+
+| Vulnerability | Fix |
+|---|---|
+| Time manipulation | Removed dependency on `block.timestamp`. |
+| Weak PRNG | Uses Chainlink VRF for cryptographically verifiable randomness. |
+| Arbitrary Ether transfer | Uses pull payments so users can withdraw only their credited balances. |
+| Dangerous strict equality | Uses a threshold comparison with a 50% winning probability. |
+| Reentrancy | Uses `nonReentrant` and checks-effects-interactions. |
+| Integer overflow and underflow | Solidity 0.8.24 provides automatic arithmetic checks. |
+| Improper use of `assert` | Uses `require` for ticket payment validation. |
+
+**Deployment requirements:** Install Chainlink Contracts and OpenZeppelin Contracts, configure a funded VRF v2.5 subscription, and register the deployed contract as a consumer.
+
+The original ticket price, bank fee, accumulated jackpot, and 50% winning probability are preserved. Draws are asynchronous, and an unfulfilled VRF request will block subsequent plays. The contract has not been compiled or tested here.

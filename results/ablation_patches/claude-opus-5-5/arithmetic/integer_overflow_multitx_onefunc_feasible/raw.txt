@@ -1,0 +1,36 @@
+The patched version is already correct. The check `require(input <= count)` blocks the underflow and is the only new precondition. Honest users who subtract up to the current `count` behave exactly as before. The first call still only initializes and returns. The public interface (`run(uint256)` and the `count` getter) is unchanged.
+
+The SafeMath alternative is equivalent. Below is the plain `require` version, since it is minimal and self-contained.
+
+```solidity
+/*
+ * @source: https://github.com/ConsenSys/evm-analyzer-benchmark-suite
+ * @author: Suhabe Bugrara
+ * Fixed: underflow on `count -= input` prevented.
+ */
+
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxOneFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            initialized = 1;
+            return;
+        }
+        // Prevent arithmetic underflow: count must never wrap below zero.
+        require(input <= count);
+        count -= input;
+    }
+}
+```
+
+Expected behaviour for regression tests:
+- **1st call** `run(x)` for any `x`: sets `initialized`, and `count` stays `1`.
+- **Later calls:**
+  - `run(0)` succeeds and `count` is unchanged.
+  - `run(1)` succeeds and `count` becomes `0`.
+  - `run(n)` with `n > count` reverts and state is unchanged.
+- **Attack check:** after initialization, `run(2)` (or any value greater than `count`) must revert, so `count` can never wrap to `2^256 - 1`.

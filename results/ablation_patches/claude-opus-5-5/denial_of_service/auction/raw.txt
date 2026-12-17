@@ -1,0 +1,53 @@
+The current patch is correct. It replaces the push-refund in `bid()` with a pull-payment pattern, so a frontrunner whose fallback reverts can no longer block new bids. The only remaining weakness is that `transfer` forwards just 2300 gas. Contract-wallet bidders whose fallback needs more gas could never collect their refund. This only harms that bidder, but it is a usability regression for honest users.
+
+The version below keeps the same design and makes two changes:
+
+* `withdrawRefund` uses `call.value` with the balance zeroed beforehand (Checks-Effects-Interactions), so reentrancy cannot drain funds.
+* A failed withdrawal reverts, so the caller's balance is restored and nobody else is affected.
+
+`bid()` keeps the original interface and gains no new preconditions.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract DosAuction {
+    address public currentFrontrunner;
+    uint public currentBid;
+
+    // Funds that outbid bidders can withdraw (pull payments)
+    mapping(address => uint) public refunds;
+
+    // Takes in bid, crediting the previous frontrunner's refund if outbid.
+    // No external call is made here, so a malicious frontrunner can't block bidding.
+    function bid() public payable {
+        require(msg.value > currentBid);
+
+        if (currentFrontrunner != address(0)) {
+            refunds[currentFrontrunner] += currentBid;
+        }
+
+        currentFrontrunner = msg.sender;
+        currentBid         = msg.value;
+    }
+
+    // Each outbid bidder pulls their own refund.
+    function withdrawRefund() public {
+        uint refund = refunds[msg.sender];
+        require(refund > 0);
+
+        // Effects before interaction: prevents reentrancy double-withdrawal
+        refunds[msg.sender] = 0;
+
+        // Forward enough gas for contract wallets; on failure, revert restores the balance
+        // and only the caller is affected.
+        require(msg.sender.call.value(refund)());
+    }
+}
+```
+
+For your regression tests, check these behaviours:
+
+1. **Attack test:** A contract whose fallback always reverts bids first. An honest user then outbids it. The honest bid must succeed, and `currentFrontrunner` must become the honest user. The attacker's refund sits in `refunds[attacker]`.
+2. **Honest flow:** User A bids, then user B outbids A. A calls `withdrawRefund()` and receives exactly A's bid. A second call reverts because the balance is zero.
+3. **Reentrancy test:** A contract re-enters `withdrawRefund()` from its fallback. It can receive its refund at most once in total.
+4. **Basic rule:** A bid that is less than or equal to `currentBid` still reverts, as in the original.

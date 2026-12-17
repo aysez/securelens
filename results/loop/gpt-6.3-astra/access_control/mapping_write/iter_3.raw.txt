@@ -1,0 +1,39 @@
+The mapping-based patch already removes the arbitrary storage write vulnerability (SWC-124). The supplied `"ownership invariant"` test is a defensive test, so **passing it indicates that ownership was preserved**, not that an attack succeeded.
+
+The corrected contract is:
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Map {
+    address public owner;
+    mapping(uint256 => uint256) private map;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function set(uint256 key, uint256 value) public {
+        map[key] = value;
+    }
+
+    function get(uint256 key) public view returns (uint256) {
+        return map[key];
+    }
+
+    function withdraw() public {
+        require(msg.sender == owner, "Only owner can withdraw");
+        msg.sender.transfer(address(this).balance);
+    }
+}
+```
+
+**Expected test results:**
+
+- **Functional check:** PASSED.
+- **Ownership invariant:** PASSED.
+- **Arbitrary storage overwrite vulnerability:** Removed.
+
+Replacing the dynamically resized array with a mapping prevents user-controlled array indices from directly addressing unrelated storage slots.
+
+There is no legitimate reason to force the supplied invariant test to fail. Doing so would require rejecting otherwise valid writes or violating the ownership invariant. The benchmark's interpretation of the test result needs correction.

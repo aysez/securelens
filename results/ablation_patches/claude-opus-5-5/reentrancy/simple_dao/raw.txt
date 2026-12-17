@@ -1,0 +1,49 @@
+Here's the corrected contract. The current patch does stop the reentrancy, but it changes how honest users interact with the contract in three ways:
+
+1. **`withdraw` now reverts when the amount is too large.** The original quietly did nothing if `credit[msg.sender] < amount`. The patch uses `require` instead, which adds a new failure condition.
+2. **`donate` now has a `noReentrancy` lock.** `donate` has no external call, so it can't be used for reentrancy. In the original, a contract could call `donate` from its fallback while receiving a withdrawal. The lock blocks that for no security benefit.
+3. **`queryCredit` was changed to `constant`.** This changes its ABI (application binary interface) from non-view to view, so the public interface is no longer the same.
+
+Updating the balance before the external call (checks-effects-interactions) is enough on its own to stop the attack. When the attacker re-enters `withdraw`, their credit has already gone down, so the check fails and they can't withdraw the same funds twice.
+
+```solidity
+pragma solidity ^0.4.2;
+
+contract SimpleDAO {
+  mapping (address => uint) public credit;
+
+  function donate(address to) payable {
+    credit[to] += msg.value;
+  }
+
+  function withdraw(uint amount) {
+    if (credit[msg.sender] >= amount) {
+      // Effects: reduce the balance BEFORE the external call (checks-effects-interactions).
+      // A reentrant call to withdraw() will see the reduced credit and cannot drain funds.
+      credit[msg.sender] -= amount;
+
+      // Interactions
+      bool res = msg.sender.call.value(amount)();
+
+      // If the transfer failed, no ether left the contract, so restore the credit
+      // instead of reverting (keeps the original non-reverting behaviour).
+      if (!res) {
+        credit[msg.sender] += amount;
+      }
+    }
+  }
+
+  function queryCredit(address to) returns (uint){
+    return credit[to];
+  }
+}
+```
+
+**Why this fixes the vulnerability without changing normal use:**
+- **The attack is blocked:** the balance is reduced before `call.value(amount)()`. A re-entrant `withdraw(amount)` sees the lower credit, so the `if` check fails and nothing more is sent. No amount can be withdrawn more than once.
+- **Honest users see the same behaviour:**
+  - `donate` works exactly as before.
+  - `withdraw` with enough credit sends the funds and lowers the balance.
+  - `withdraw` with too little credit still does nothing and doesn't revert.
+  - `queryCredit` and the public `credit` getter are unchanged.
+- **Failed transfers are handled more safely:** if sending the ether fails, the credit is restored. The original took the credit away without paying out. I didn't use a revert here, so no new failure condition is added.

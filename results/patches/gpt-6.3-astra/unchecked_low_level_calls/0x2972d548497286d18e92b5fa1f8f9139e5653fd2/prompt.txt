@@ -1,0 +1,16 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.25;
+contract demo{
+function transfer(address from,address caddress,address[] _tos,uint[] v)public returns (bool){
+require(_tos.length > 0);
+bytes4 id=bytes4(keccak256("transferFrom(address,address,uint256)"));
+for(uint i=0;i<_tos.length;i++){
+
+caddress.call(id,from,_tos[i],v[i]);
+}
+return true;
+}
+}"
+Errors:
+- demo.transfer(address,address,address[],uint256[]) (shared/unchecked_low_level_calls/0x2972d548497286d18e92b5fa1f8f9139e5653fd2.sol#9-17) ignores return value by caddress.call(id,from,_tos[i],v[i]) (shared/unchecked_low_level_calls/0x2972d548497286d18e92b5fa1f8f9139e5653fd2.sol#14)
+

@@ -1,0 +1,32 @@
+### Vulnerability
+In Solidity `<0.8.0`, arithmetic operations wrap around on overflow without reverting. In `run(uint256 input)`, `count *= input` can overflow `uint256` if `input` is large enough (e.g., `input >= 2**255` when `count == 2`).
+
+### Fixed Contract
+Use a `SafeMath` multiplication check that verifies `c / a == b` (handling `a == 0` to avoid division by zero) and reverts on overflow:
+
+```solidity
+pragma solidity ^0.4.19;
+
+library SafeMath {
+    function mul(uint256 a, uint256 b) internal pure returns (uint256) {
+        if (a == 0) {
+            return 0;
+        }
+        uint256 c = a * b;
+        require(c / a == b);
+        return c;
+    }
+}
+
+contract IntegerOverflowMul {
+    using SafeMath for uint256;
+
+    uint public count = 2;
+
+    function run(uint256 input) public {
+        count = count.mul(input);
+    }
+}
+```
+
+*(Alternatively, upgrading to Solidity `^0.8.0` provides built-in checked arithmetic that automatically reverts on overflow.)*

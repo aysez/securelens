@@ -1,0 +1,113 @@
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PrivateBank() public
+    {
+        // Deploy our own Log so this bank is its owner.
+        // An externally supplied address could be a malicious contract.
+        TransferLog = new Log();
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        require(msg.value >= MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    nonReentrant
+    {
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+
+        // Interaction: external call last; revert everything if it fails
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender; // the PrivateBank that deployed it
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What changed
+
+**1. Reentrancy in `CashOut`**
+- The balance is now decremented before any external call (Checks-Effects-Interactions).
+- `msg.sender.call.value(_am)()` was replaced with `msg.sender.transfer(_am)`. `transfer` forwards only 2300 gas and reverts on failure, so the balance deduction is rolled back if the send fails.
+- A `nonReentrant` mutex guards both `CashOut` and `Deposit`. This blocks cross-function reentrancy through the shared `balances` mapping.
+
+**2. User-controlled array growth in `Log`**
+- `AddMessage` was public, so anyone could push entries into `History` without limit. It now has an `onlyOwner` modifier, and the owner is the `PrivateBank` that deployed the log. Entries can only be added through real deposits and withdrawals.
+
+**3. Untrusted logger address (honeypot pattern)**
+- The original constructor accepted an arbitrary `_lib` address. A deployer could pass a malicious contract with the same interface whose `AddMessage` reverts on `"CashOut"`, which would trap users' funds.
+- The bank now deploys its own `Log` with `new Log()`, so the logging code is known and trusted.
+
+**Minor fixes**
+- Explicit `public` visibility on all functions.
+- `require` used instead of a silent `if`, so a deposit below the minimum reverts instead of silently keeping the ether.

@@ -1,0 +1,37 @@
+To fix both vulnerabilities:
+
+1. **Reentrancy (Checks-Effects-Interactions):** Set `claimedBonus[recipient] = true;` *before* calling `withdrawReward(recipient)` so a reentrant call cannot claim the bonus multiple times.
+2. **Arbitrary ETH send:** Restrict both functions so only `msg.sender` can claim or withdraw their own rewards (`require(recipient == msg.sender);`) and send ETH directly to `msg.sender`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+
+    function withdrawReward(address recipient) public {
+        require(recipient == msg.sender);
+
+        uint amountToWithdraw = rewardsForA[msg.sender];
+        rewardsForA[msg.sender] = 0;
+
+        (bool success, ) = msg.sender.call.value(amountToWithdraw)("");
+        require(success);
+    }
+
+    function getFirstWithdrawalBonus(address recipient) public {
+        require(recipient == msg.sender);
+        require(!claimedBonus[msg.sender]);
+
+        claimedBonus[msg.sender] = true;
+        rewardsForA[msg.sender] += 100;
+
+        withdrawReward(msg.sender);
+    }
+}
+```

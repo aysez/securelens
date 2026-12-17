@@ -1,0 +1,94 @@
+Here is the fixed Solidity contract addressing both vulnerabilities:
+
+1. **Reentrancy in `MY_BANK.Collect` (and cross-function reentrancy with `Put`)**:
+   - Applied the **Checks-Effects-Interactions (CEI)** pattern by updating `acc.balance -= _am` *before* transferring Ether and calling `LogFile.AddMessage`.
+   - Replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)` so failures revert cleanly and reentrant calls cannot execute with forwarded gas.
+   - Added a `nonReentrant` guard on both `Put` and `Collect` to prevent cross-function reentrancy on `Acc`.
+   - Removed `payable` from `Collect`, added an overflow check in `Put`, and replaced deprecated `var` and old-style constructor syntax for `^0.4.25`.
+
+2. **User-controlled / unbounded array growth in `Log`**:
+   - Replaced the unbounded storage array (`History.push(LastMsg)`) and shared `LastMsg` storage struct with an emitted `Message` event, preserving the `AddMessage` interface while eliminating the array-length vulnerability.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract MY_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log private LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public
+    {
+        require(log != address(0));
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+        public
+        payable
+        nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance + msg.value >= acc.balance);
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            acc.balance -= _am;
+            msg.sender.transfer(_am);
+            LogFile.AddMessage(msg.sender, _am, "Collect");
+        }
+    }
+
+    function()
+        public
+        payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    event Message(
+        address indexed Sender,
+        string Data,
+        uint Val,
+        uint Time
+    );
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        emit Message(_adr, _data, _val, now);
+    }
+}
+```

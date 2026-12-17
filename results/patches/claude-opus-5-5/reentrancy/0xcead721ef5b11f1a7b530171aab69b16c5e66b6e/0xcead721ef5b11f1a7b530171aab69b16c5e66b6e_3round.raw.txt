@@ -1,0 +1,146 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract WALLET
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public {
+        require(log != address(0));
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        _put(_unlockTime);
+    }
+
+    function _put(uint _unlockTime)
+    internal
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+
+        // Interaction: revert everything if the transfer fails
+        require(msg.sender.call.value(_am)());
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    nonReentrant
+    {
+        _put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public wallet;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Bind the log to a single wallet contract, once
+    function setWallet(address _wallet) public {
+        require(msg.sender == owner);
+        require(wallet == address(0));
+        require(_wallet != address(0));
+        wallet = _wallet;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        // Only the trusted wallet may append to History
+        require(msg.sender == wallet);
+
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+# What Was Fixed
+
+**1. Reentrancy in `Collect`**
+- **The problem:** The original code sent Ether with `msg.sender.call.value(_am)()` before it reduced `acc.balance`. An attacker's fallback function could call `Collect` again while the balance was still unchanged, and drain the contract.
+- **Fix 1, Checks-Effects-Interactions:** `acc.balance -= _am` now runs before the external call.
+- **Fix 2, `require` on the call result:** If the transfer fails, the whole transaction reverts, including the balance deduction. Funds can't be lost silently.
+- **Fix 3, `nonReentrant` guard:** It's applied to `Collect`, `Put` and the fallback. This blocks cross-function reentrancy through the shared `Acc` mapping.
+- **Fix 4, internal `_put`:** The fallback calls this internal function instead of `Put`. Calling `Put` would trip the reentrancy lock.
+
+**2. Unrestricted `History.push` in `Log`**
+- **The problem:** Anyone could call `AddMessage`. That let any caller grow `History` without limit and write forged log entries.
+- **The fix:** `AddMessage` now accepts calls only from a single `wallet` address. The `Log` owner sets that address once.
+
+**3. Minor cleanups**
+- The deprecated named constructor `function WALLET(...)` is now `constructor(...)`.
+- `var` is replaced with explicit `Holder storage` declarations.
+- `payable` is removed from `Collect`, since withdrawals shouldn't accept Ether.
+- Simple checks are expressed as `require` statements.
+
+# Deployment Order
+
+1. Deploy `Log`.
+2. Deploy `WALLET(logAddress)`.
+3. Call `Log.setWallet(walletAddress)` from the `Log` owner account.

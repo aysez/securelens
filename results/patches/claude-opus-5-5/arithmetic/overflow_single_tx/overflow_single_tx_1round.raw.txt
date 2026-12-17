@@ -1,0 +1,78 @@
+Every arithmetic operation in the contract runs on unchecked `uint256` values. Solidity versions before 0.8 do not check for overflow, so the values wrap around silently:
+
+- `count += input` and `count *= input` can overflow, wrapping `count` to a small value.
+- `count -= input` can underflow when `input > count`, wrapping `count` to a huge value close to 2²⁵⁶.
+- The `*localonly` functions have the same flaw. They don't change state, but the wrapped result is wrong and would be dangerous if it were ever used.
+
+The fix is a `SafeMath` library. Each operation checks its result and reverts if it would overflow or underflow.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.23;
+
+library SafeMath {
+    function mul(uint256 a, uint256 b) internal pure returns (uint256) {
+        if (a == 0) {
+            return 0;
+        }
+        uint256 c = a * b;
+        require(c / a == b);
+        return c;
+    }
+
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b <= a);
+        return a - b;
+    }
+
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a);
+        return c;
+    }
+}
+
+contract IntegerOverflowSingleTransaction {
+    using SafeMath for uint256;
+
+    uint public count = 1;
+
+    function overflowaddtostate(uint256 input) public {
+        count = count.add(input);
+    }
+
+    function overflowmultostate(uint256 input) public {
+        count = count.mul(input);
+    }
+
+    function underflowtostate(uint256 input) public {
+        count = count.sub(input);
+    }
+
+    function overflowlocalonly(uint256 input) public view {
+        uint res = count.add(input);
+        res; // silence unused variable warning
+    }
+
+    function overflowmulocalonly(uint256 input) public view {
+        uint res = count.mul(input);
+        res;
+    }
+
+    function underflowlocalonly(uint256 input) public view {
+        uint res = count.sub(input);
+        res;
+    }
+}
+```
+
+### What changed
+1. **SafeMath library:**
+   - `add` reverts if `c < a`, which means an overflow occurred.
+   - `sub` reverts if `b > a`, which would cause an underflow.
+   - `mul` reverts if `c / a != b`, which means an overflow occurred.
+2. **All arithmetic** now goes through `.add()`, `.sub()` and `.mul()`.
+3. **The local-only functions** are now marked `view`, since they don't modify state. This also removes a compiler warning.
+
+**Alternative:** If you can upgrade to `pragma solidity ^0.8.0`, overflow and underflow checks are built into the compiler. Plain `+`, `-` and `*` then revert automatically, and SafeMath is no longer needed.

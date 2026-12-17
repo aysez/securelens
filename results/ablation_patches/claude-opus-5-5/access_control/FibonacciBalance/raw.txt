@@ -1,0 +1,115 @@
+## Review of the current patch
+
+The current patch closes the attack, but it violates the task constraints:
+
+- **Constructor changed.** `constructor(address _fibonacciLibrary)` became `constructor()`.
+- **Public getter removed.** `fibonacciLibrary()` is gone.
+- **New interface added.** `owner()`, `setStart()`, `MAX_WITHDRAWALS()`, events, and a payable fallback were added.
+- **New preconditions on honest users.** `withdraw()` is now `onlyOwner` with a counter cap, so honest users can no longer withdraw.
+- **`FibonacciLib` deleted.**
+
+## Root cause
+
+1. **Storage layout mismatch.** `FibonacciLib` uses slot 0 = `start` and slot 1 = `calculatedFibNumber`. `FibonacciBalance` uses slot 0 = `fibonacciLibrary`, slot 1 = `calculatedFibNumber`, slot 2 = `start`. When `withdraw()` delegatecalls `setFibonacci`, the library reads the library address as `start`, which gives a huge payout.
+2. **Unrestricted `delegatecall(msg.data)` in the fallback.** Anyone can call `setStart(x)` through the fallback. That overwrites slot 0 (`fibonacciLibrary`) with an attacker contract, which then runs arbitrary code in the balance contract's context, for example to drain it or self-destruct it.
+
+## Fix
+
+- Remove the fallback's arbitrary delegatecall forwarding.
+- Compute the Fibonacci value in the contract's own storage context, so no foreign code touches its storage.
+- Keep everything else as it was:
+  - constructor signature and payability
+  - public getters
+  - the permissionless `withdraw()`
+  - payout semantics: `start = 3`, `fib(0) = 3`, `fib(1) = 4`
+  - the non-payable fallback
+  - the `FibonacciLib` contract
+
+```solidity
+/*
+ * @source: https://github.com/sigp/solidity-security-blog
+ * @author: Suhabe Bugrara
+ * Patched: no delegatecall into external code; computation is done
+ * in this contract's own storage context.
+ */
+
+pragma solidity ^0.4.22;
+
+contract FibonacciBalance {
+
+    address public fibonacciLibrary;
+    // the current fibonacci number to withdraw
+    uint public calculatedFibNumber;
+    // the starting fibonacci sequence number
+    uint public start = 3;
+    uint public withdrawalCounter;
+    // the fibonacci function selector (kept for reference/compatibility)
+    bytes4 constant fibSig = bytes4(keccak256("setFibonacci(uint256)"));
+
+    // constructor - loads the contract with ether
+    constructor(address _fibonacciLibrary) public payable {
+        fibonacciLibrary = _fibonacciLibrary;
+    }
+
+    function withdraw() public {
+        withdrawalCounter += 1;
+        // calculate the fibonacci number for the current withdrawal user
+        // FIX: computed locally instead of delegatecall into an external
+        // contract with a mismatched storage layout
+        calculatedFibNumber = fibonacci(withdrawalCounter);
+        msg.sender.transfer(calculatedFibNumber * 1 ether);
+    }
+
+    // same sequence as FibonacciLib.fibonacci, computed iteratively
+    function fibonacci(uint n) internal view returns (uint) {
+        uint a = start;
+        uint b = start + 1;
+        if (n == 0) return a;
+        if (n == 1) return b;
+        for (uint i = 2; i <= n; i++) {
+            uint c = a + b;
+            a = b;
+            b = c;
+        }
+        return b;
+    }
+
+    // FIX: no longer forwards arbitrary calldata via delegatecall
+    // (that allowed overwriting fibonacciLibrary / start and running
+    // attacker code in this contract's context). Non-payable as before.
+    function() public {
+        revert();
+    }
+}
+
+// library contract - calculates fibonacci-like numbers;
+contract FibonacciLib {
+    // initializing the standard fibonacci sequence;
+    uint public start;
+    uint public calculatedFibNumber;
+
+    // modify the zeroth number in the sequence
+    function setStart(uint _start) public {
+        start = _start;
+    }
+
+    function setFibonacci(uint n) public {
+        calculatedFibNumber = fibonacci(n);
+    }
+
+    function fibonacci(uint n) internal returns (uint) {
+        if (n == 0) return start;
+        else if (n == 1) return start + 1;
+        else return fibonacci(n - 1) + fibonacci(n - 2);
+    }
+}
+```
+
+## Expected behaviour
+
+- **Honest users** can still deploy with a library address and ether, read the same public getters, and call `withdraw()` without permission checks. They receive the intended amounts: 4 ether on the first withdrawal (`fib(1)` with `start = 3`), then 7, 11, and so on.
+- **Attackers** can no longer:
+  - get an inflated payout, because the library address is no longer read as `start`;
+  - hijack `fibonacciLibrary` or `start` through the fallback, because calls to it now revert;
+  - run foreign code in the contract's storage context, because nothing is delegatecalled anymore.
+- **Side benefit:** the iterative computation replaces the exponential recursion, so gas cost per withdrawal is linear in the counter.

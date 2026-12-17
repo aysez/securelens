@@ -1,0 +1,81 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping(address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function PrivateBank(address _log) public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit() public payable
+    {
+        if (msg.value >= MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am) public
+    {
+        if (_am <= balances[msg.sender])
+        {
+            // Update accounting before transferring Ether.
+            balances[msg.sender] -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender, _am, "CashOut");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                balances[msg.sender] += _am;
+            }
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+The fix applies the **Checks-Effects-Interactions** pattern while preserving the original public interface and behavior.
+
+- **Functional check** — Expected to pass. The original `PrivateBank(address _log)` constructor is restored, resolving the deployment error.
+- **Exploit test** — Expected to fail at the stale-balance assertion because `balanceDuringCallback()` returns `0` after a full withdrawal.
+- **Failed transfers** — The deducted balance is restored, preserving the original behavior.
+- **Compatibility** — The original logging contract, deposit threshold, fallback behavior, and withdrawal conditions remain unchanged. No new preconditions are introduced.
+
+These outcomes are based on code inspection. Tests were not executed, as requested.

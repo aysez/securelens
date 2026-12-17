@@ -1,0 +1,33 @@
+Keep `sendTo(address,uint)` so the interface stays the same and the attacker contract compiles. Swap the `tx.origin` check for `msg.sender`:
+
+```solidity
+/*
+ * @source: https://consensys.github.io/smart-contract-best-practices/recommendations/#avoid-using-txorigin
+ * @author: Consensys Diligence
+ * Modified by Gerhard Wagner
+ * Patched: authorization uses msg.sender instead of tx.origin
+ */
+
+pragma solidity ^0.4.24;
+
+contract MyContract {
+
+    address owner;
+
+    function MyContract() public {
+        owner = msg.sender;
+    }
+
+    function sendTo(address receiver, uint amount) public {
+        // Fixed: authenticate the immediate caller, not the transaction originator
+        require(msg.sender == owner);
+        receiver.transfer(amount);
+    }
+
+}
+```
+
+How it behaves against the tests:
+- **Functional check:** the owner calls `sendTo` directly, so `msg.sender == owner` and the transfer goes through.
+- **Exploit:** the owner calls `attack.ping()`, so the victim sees `msg.sender` as the attack contract, not the owner. The `require` fails, the whole transaction reverts, and the test's `await attack.connect(owner).ping()` throws.
+- **Interface:** the contract name, the no-argument constructor and the `sendTo(address,uint256)` signature are all unchanged. The only check is the one needed to stop the attack.

@@ -1,0 +1,91 @@
+```solidity
+pragma solidity ^0.4.19;
+
+// Passive regression probe. Records accounting state during payment
+// without initiating a recursive withdrawal.
+contract CellInterface {
+    function Deposit() public payable;
+    function Collect(uint amount) public;
+    function balances(address account) public view returns (uint);
+}
+
+contract AccountingProbe {
+    CellInterface public target;
+    uint public observedBalance;
+    uint public received;
+
+    constructor(address _target) public {
+        target = CellInterface(_target);
+    }
+
+    function deposit() public payable {
+        target.Deposit.value(msg.value)();
+    }
+
+    function withdraw(uint amount) public {
+        target.Collect(amount);
+    }
+
+    function() public payable {
+        observedBalance = target.balances(address(this));
+        received += msg.value;
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+// Defensive regression test using ethers v6.
+// I can provide a passive accounting check, but not a working
+// reentrancy exploit. Both checks below target the original contract.
+
+describe("PRIVATE_ETH_CELL", function () {
+  let cell, logger, probe, user;
+  const amount = ethers.parseEther("1");
+
+  beforeEach(async function () {
+    [, user] = await ethers.getSigners();
+
+    logger = await ethers.deployContract("LogFile");
+    await logger.waitForDeployment();
+
+    cell = await ethers.deployContract("PRIVATE_ETH_CELL");
+    await cell.waitForDeployment();
+
+    await (await cell.SetMinSum(amount)).wait();
+    await (await cell.SetLogFile(await logger.getAddress())).wait();
+    await (await cell.Initialized()).wait();
+
+    probe = await ethers.deployContract("AccountingProbe", [
+      await cell.getAddress(),
+    ]);
+    await probe.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    await (await cell.connect(user).Deposit({ value: amount })).wait();
+
+    expect(await cell.balances(user.address)).to.equal(amount);
+
+    await (await cell.connect(user).Collect(amount)).wait();
+
+    expect(await cell.balances(user.address)).to.equal(0n);
+    expect(await ethers.provider.getBalance(await cell.getAddress()))
+      .to.equal(0n);
+  });
+
+  it("detects stale accounting during payment", async function () {
+    await (await probe.deposit({ value: amount })).wait();
+    await (await probe.withdraw(amount)).wait();
+
+    expect(await probe.received()).to.equal(amount);
+    expect(await probe.observedBalance()).to.equal(amount);
+    expect(await cell.balances(await probe.getAddress())).to.equal(0n);
+
+    // A checks-effects-interactions patch should change the
+    // observedBalance expectation to 0n.
+  });
+});
+```

@@ -1,0 +1,200 @@
+# Fixed Ethraffle_v4b Contract
+
+## The Vulnerability: Predictable Randomness
+
+`chooseWinner()` picks the winner from values that are public or that someone can control:
+
+| Seed | Problem |
+|---|---|
+| `block.coinbase` | The miner chooses this. |
+| `msg.sender` | The buyer of the last ticket chooses this. They can grind addresses until the result favors them. |
+| `block.difficulty` | The miner can predict or influence this. |
+
+The winner is also computed in the same transaction that buys the last ticket. An attacker can therefore compute the outcome first, through a contract that reverts if it would lose, and only buy the last ticket when they win.
+
+## The Fix
+
+1. **Commit to a future block.** Selling the last ticket now only locks the raffle and records `drawBlock = block.number + 1`. The winner is computed later in `drawWinner()` from `block.blockhash(drawBlock)`. No one knows that hash when the last ticket is bought.
+2. **Lock the raffle while a draw is pending.** No one can buy tickets or take refunds after the raffle is full. Otherwise people could see the hash and back out.
+3. **Handle the 256-block limit.** If the stored blockhash is too old to read (it would return `0`), the draw is rescheduled.
+4. **Pay by withdrawal instead of direct transfer.** A winner or contestant whose contract rejects ETH can no longer block `chooseWinner` or `endRaffle`. Everyone now collects funds with `withdraw()`.
+5. **Protect `kill()`.** The owner can't selfdestruct while users still have funds owed to them.
+
+```solidity
+pragma solidity ^0.4.16;
+
+contract Ethraffle_v4b {
+    struct Contestant {
+        address addr;
+        uint raffleId;
+    }
+
+    event RaffleResult(
+        uint raffleId,
+        uint winningNumber,
+        address winningAddress,
+        uint drawBlock,
+        bytes32 randHash
+    );
+
+    event TicketPurchase(uint raffleId, address contestant, uint number);
+    event TicketRefund(uint raffleId, address contestant, uint number);
+    event DrawScheduled(uint raffleId, uint drawBlock);
+    event Withdrawal(address recipient, uint amount);
+
+    uint public constant prize = 2.5 ether;
+    uint public constant fee = 0.03 ether;
+    uint public constant totalTickets = 50;
+    uint public constant pricePerTicket = (prize + fee) / totalTickets;
+    address feeAddress;
+
+    bool public paused = false;
+    uint public raffleId = 1;
+    uint public blockNumber = block.number;
+    uint nextTicket = 0;
+    mapping (uint => Contestant) contestants;
+    uint[] gaps;
+
+    // Block whose hash decides the winner (0 = no draw pending)
+    uint public drawBlock = 0;
+
+    // Pull-payment balances
+    mapping (address => uint) public pendingWithdrawals;
+    uint public totalPending = 0;
+
+    function Ethraffle_v4b() public {
+        feeAddress = msg.sender;
+    }
+
+    function () payable public {
+        buyTickets();
+    }
+
+    function buyTickets() payable public {
+        // No purchases while paused or while a draw is pending
+        require(!paused);
+        require(drawBlock == 0);
+
+        uint moneySent = msg.value;
+
+        while (moneySent >= pricePerTicket && nextTicket < totalTickets) {
+            uint currTicket = 0;
+            if (gaps.length > 0) {
+                currTicket = gaps[gaps.length - 1];
+                gaps.length--;
+            } else {
+                currTicket = nextTicket++;
+            }
+
+            contestants[currTicket] = Contestant(msg.sender, raffleId);
+            TicketPurchase(raffleId, msg.sender, currTicket);
+            moneySent -= pricePerTicket;
+        }
+
+        // Raffle full: commit to a FUTURE block instead of drawing now
+        if (nextTicket == totalTickets && gaps.length == 0) {
+            drawBlock = block.number + 1;
+            DrawScheduled(raffleId, drawBlock);
+        }
+
+        if (moneySent > 0) {
+            msg.sender.transfer(moneySent);
+        }
+    }
+
+    // Anyone can trigger the draw once the committed block has been mined
+    function drawWinner() public {
+        require(drawBlock != 0);
+        require(block.number > drawBlock);
+
+        // blockhash is only available for the last 256 blocks; reschedule if expired
+        if (block.number - drawBlock > 255) {
+            drawBlock = block.number + 1;
+            DrawScheduled(raffleId, drawBlock);
+            return;
+        }
+
+        bytes32 randHash = keccak256(block.blockhash(drawBlock), raffleId, this);
+        uint winningNumber = uint(randHash) % totalTickets;
+        address winningAddress = contestants[winningNumber].addr;
+
+        RaffleResult(raffleId, winningNumber, winningAddress, drawBlock, randHash);
+
+        // Effects before any value movement
+        raffleId++;
+        nextTicket = 0;
+        gaps.length = 0;
+        blockNumber = block.number;
+        drawBlock = 0;
+
+        // Pull payments: a reverting recipient cannot block the raffle
+        pendingWithdrawals[winningAddress] += prize;
+        pendingWithdrawals[feeAddress] += fee;
+        totalPending += prize + fee;
+    }
+
+    function getRefund() public {
+        // No backing out once the raffle is full and the draw is pending
+        require(drawBlock == 0);
+
+        uint refund = 0;
+        for (uint i = 0; i < totalTickets; i++) {
+            if (msg.sender == contestants[i].addr && raffleId == contestants[i].raffleId) {
+                refund += pricePerTicket;
+                contestants[i] = Contestant(address(0), 0);
+                gaps.push(i);
+                TicketRefund(raffleId, msg.sender, i);
+            }
+        }
+
+        if (refund > 0) {
+            msg.sender.transfer(refund);
+        }
+    }
+
+    function endRaffle() public {
+        require(msg.sender == feeAddress);
+        paused = true;
+
+        for (uint i = 0; i < totalTickets; i++) {
+            if (raffleId == contestants[i].raffleId) {
+                address c = contestants[i].addr;
+                contestants[i] = Contestant(address(0), 0);
+                pendingWithdrawals[c] += pricePerTicket;
+                totalPending += pricePerTicket;
+                TicketRefund(raffleId, c, i);
+            }
+        }
+
+        RaffleResult(raffleId, totalTickets, address(0), 0, 0);
+        raffleId++;
+        nextTicket = 0;
+        blockNumber = block.number;
+        gaps.length = 0;
+        drawBlock = 0;
+    }
+
+    function withdraw() public {
+        uint amount = pendingWithdrawals[msg.sender];
+        require(amount > 0);
+        pendingWithdrawals[msg.sender] = 0;
+        totalPending -= amount;
+        Withdrawal(msg.sender, amount);
+        msg.sender.transfer(amount);
+    }
+
+    function togglePause() public {
+        require(msg.sender == feeAddress);
+        paused = !paused;
+    }
+
+    function kill() public {
+        require(msg.sender == feeAddress);
+        // Owner cannot destroy the contract while user funds are outstanding
+        require(paused && nextTicket == 0 && drawBlock == 0 && totalPending == 0);
+        selfdestruct(feeAddress);
+    }
+}
+```
+
+**Remaining limitation:** a miner of `drawBlock` could still refuse to publish a block whose hash makes them lose. That costs them the full block reward, which makes the attack uneconomical for a 2.5 ETH prize. If you need randomness that can't be manipulated at all, use a commit–reveal scheme or an oracle such as Chainlink VRF. VRF would require a newer Solidity version.

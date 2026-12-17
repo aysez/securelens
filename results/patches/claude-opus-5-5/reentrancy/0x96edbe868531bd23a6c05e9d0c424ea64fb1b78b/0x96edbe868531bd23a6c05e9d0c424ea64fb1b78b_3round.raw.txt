@@ -1,0 +1,156 @@
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PENNY_BY_PENNY
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function PENNY_BY_PENNY() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Put(uint _lockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        // overflow protection
+        require(acc.balance + msg.value >= acc.balance);
+        require(now + _lockTime >= now);
+
+        acc.balance += msg.value;
+        if (now + _lockTime > acc.unlockTime) acc.unlockTime = now + _lockTime;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public writer;
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    // Owner sets the only contract allowed to write logs (e.g. the PENNY_BY_PENNY address)
+    function SetWriter(address _writer) public {
+        require(msg.sender == owner);
+        writer = _writer;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        require(msg.sender == writer);
+
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What changed
+
+1. **Reentrancy in `Collect`.** The original code made the external call (`msg.sender.call.value(_am)()`) before reducing `acc.balance`. A malicious fallback function could call `Collect` again and drain the contract. The fix follows checks-effects-interactions:
+   * The balance is reduced first.
+   * The external call comes after.
+   * `call.value` is replaced with `transfer`, which forwards only 2300 gas and reverts on failure. Because it reverts, a failed transfer also undoes the balance deduction.
+   * The unnecessary `payable` was removed from `Collect`.
+
+2. **Cross-function reentrancy through `Put`.** This is resolved by the same change: `Acc` is now updated before any value transfer, so there is no stale state to exploit.
+
+3. **Unrestricted writes to `LogFile.History`.** Previously anyone could call `AddMessage` and grow the array. Now only an authorized `writer` (the bank contract) can append entries.
+
+4. **Unprotected initialization.** Previously anyone could call `SetMinSum`, `SetLogFile` or `Initialized`. For example, an attacker could front-run initialization and point `Log` to a malicious contract that reenters. These functions are now `onlyOwner`.
+
+5. **Hardening.** The deprecated `throw` and `var` are replaced with `require` and an explicit `storage` declaration. Overflow checks were added in `Put`.
+
+**Deployment order:**
+1. Deploy `LogFile`.
+2. Deploy `PENNY_BY_PENNY`.
+3. Call `LogFile.SetWriter(<bank address>)`.
+4. Call `SetLogFile`, then `SetMinSum`, then `Initialized` on the bank.

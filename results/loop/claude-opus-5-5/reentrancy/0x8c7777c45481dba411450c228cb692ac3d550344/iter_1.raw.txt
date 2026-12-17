@@ -1,0 +1,99 @@
+The main failure is that **the patch changed the constructor signature**. The test deploys a `Log` first and calls `VaultF.deploy(logAddress)`. The patched `ETH_VAULT()` takes no arguments, so ethers v6 treated the address as an "overrides" object and threw `invalid overrides parameter`. Because of that, neither test ever ran its real logic, including the exploit test.
+
+The patch also has two other problems:
+
+- **`onlyOwner` on `Log` would break deposits.** In the test, the EOA deploys `Log`, so the EOA becomes its owner. Every `AddMessage` call from the vault would then revert.
+- **It adds new preconditions for honest users.** These are `require(msg.value >= MinDeposit)`, `require(_am > 0)` and the reentrancy-lock `require`. The task said not to add these.
+
+The fix below keeps the original interface and behaviour. It closes the reentrancy hole with Checks-Effects-Interactions: the balance is reduced before the external call. If the call fails, the deduction is reverted, so a failed payout still leaves the balance unchanged, as in the original.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+    
+    Log TransferLog;
+    
+    uint public MinDeposit = 1 ether;
+    
+    function ETH_VAULT(address _log)
+    public 
+    {
+        TransferLog = Log(_log);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    public
+    payable
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects first: deduct balance BEFORE the external call,
+            // so a re-entrant CashOut sees the already-reduced balance.
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                // Transfer failed: restore the balance (same net effect as original)
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+What the tests should now do:
+
+- **Functional check:** the user deposits 2 ETH (more than 1 ETH), so their balance becomes 2 ETH. `CashOut(2 ETH)` deducts the balance, sends the ETH and logs the event. The vault's balance and the user's balance both end at 0, so the test passes.
+- **Exploit:**
+  1. The attacker deposits 2 ETH and calls `CashOut(2 ETH)`.
+  2. The attacker's balance is set to 0 before any ETH is sent.
+  3. Inside the attacker's fallback, the re-entrant `CashOut(2 ETH)` fails the `_am <= balances` check and does nothing.
+  4. The attacker gets back only its own 2 ETH, so `drained > stake` is false and the vault still holds 5 ETH. The attack fails as intended.

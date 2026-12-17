@@ -1,0 +1,14 @@
+The current patch is correct. It prevents integer overflow while preserving the public interface and all valid additions.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowAdd {
+    uint256 public count = 1;
+
+    function run(uint256 input) public {
+        require(input <= uint256(-1) - count);
+        count += input;
+    }
+}
+```

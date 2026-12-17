@@ -1,0 +1,104 @@
+## The Vulnerability
+
+`CashOut` sends Ether with `msg.sender.call.value(_am)()` **before** it updates `balances[msg.sender]`. A malicious contract can re-enter `CashOut` from its fallback function while its balance is still unchanged and withdraw repeatedly until the contract is drained.
+
+## The Fix
+
+1. **Checks-Effects-Interactions:** deduct the balance *before* the external call.
+2. **Revert on failure:** if the transfer fails, `require` rolls back the deduction so funds aren't lost.
+3. **Reentrancy guard:** a mutex blocks re-entry into `CashOut`, including via `Deposit`, which is the cross-function path the tool flagged.
+4. **Fixed `Log` address:** the log contract is set at construction and cannot be changed, and the deployer should verify its code. This pattern is a known honeypot: a hidden or malicious `Log` contract can revert on `"CashOut"` and trap deposits.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_FUND
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    uint lastBlock;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function ETH_FUND(address _log)
+    public
+    {
+        require(_log != address(0));
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            lastBlock = block.number;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    nonReentrant
+    {
+        require(_am <= balances[msg.sender]);
+        require(block.number > lastBlock);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interaction: revert everything if the transfer fails
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable{}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+### Other changes
+
+- **`CashOut` is no longer `payable`.** A withdrawal function shouldn't accept Ether, which could otherwise be stuck there by mistake.
+- **`History.push` warning:** this is largely a false positive. `push` only grows the array by one element, and the caller pays the gas. Array length is never assigned directly from user input, so there is no arbitrary storage write. If you want to restrict who can write log entries, add an `owner`/authorized-caller check to `AddMessage` so only `ETH_FUND` can log.

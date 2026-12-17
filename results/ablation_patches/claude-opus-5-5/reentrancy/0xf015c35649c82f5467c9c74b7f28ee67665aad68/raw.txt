@@ -1,0 +1,121 @@
+The current patch fixes the reentrancy bug, but it breaks the rules you set. It changes the constructor's parameters, removes `payable` from `Collect`, and adds checks that honest users never needed.
+
+**Problems with the current patch**
+
+1. **Constructor changed.** `MY_BANK(address log)` became `constructor()`, and the bank now deploys its own `Log`. Any deployment script or test that passes a log address will break.
+2. **`Log.AddMessage` got an `onlyOwner` check.** The `Log` contract is deployed separately and its address is passed to the bank, so the bank is not its owner. Every `Put` and `Collect` call would then revert.
+3. **`Collect` is no longer `payable`.** That changes the public interface.
+4. **New checks on honest calls:**
+   - `require(_am > 0)` is new.
+   - The original `if` conditions became `require`s. In the original, a call that fails those conditions does nothing and does not revert. In the patch, it reverts.
+   - `Put` has a new overflow `require`. Overflow would need about 2^256 wei, so it can never happen.
+   - `Put` has the reentrancy lock, which isn't needed: `Put` only adds the caller's own money.
+5. **`transfer` only forwards 2300 gas.** Honest users whose wallet is a contract (for example a multisig) may no longer be able to withdraw. The original sent funds with `call`, which forwards all remaining gas.
+
+**What the corrected version does**
+
+- **Stops the attack:**
+  - The balance is reduced *before* the external call (update state first, then pay out).
+  - A reentrancy lock (`nonReentrant`) is added to `Collect` only.
+  - If the payout fails, the whole call reverts, so the balance is restored. This matches the original's "only deduct if the send worked" behaviour.
+- **Keeps the original behaviour:**
+  - Same constructor, `payable` modifiers and the silent `if` checks in `Collect`.
+  - `call.value` is still used for the payout.
+  - The `Log` contract is identical to the original.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract MY_BANK
+{
+    function Put(uint _unlockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime>now?_unlockTime:now;
+        LogFile.AddMessage(msg.sender,msg.value,"Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if( acc.balance>=MinSum && acc.balance>=_am && now>acc.unlockTime)
+        {
+            // Effects first: deduct balance before the external call
+            acc.balance-=_am;
+
+            // Interaction: if the transfer fails, revert everything
+            // (balance deduction included), matching the original
+            // "only deduct on successful send" semantics.
+            require(msg.sender.call.value(_am)());
+
+            LogFile.AddMessage(msg.sender,_am,"Collect");
+        }
+    }
+
+    function() 
+    public 
+    payable
+    {
+        Put(0);
+    }
+
+    struct Holder   
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;    
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function MY_BANK(address log) public{
+        LogFile = Log(log);
+    }
+}
+
+
+contract Log 
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Why the attack no longer works:** if the receiver calls back into `Collect` during the payout, two things stop it. The lock rejects the second call, and the balance has already been reduced, so there is nothing extra to withdraw. Honest deposits, withdrawals and the fallback function behave as they did in the original.

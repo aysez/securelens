@@ -1,0 +1,62 @@
+# Fixed EthTxOrderDependenceMinimal Contract
+
+## Problems with the current patch
+
+1. **It changes the public interface.** `claimReward(uint256)` became `claimReward(uint256,uint256)`. That breaks every existing caller, and your constraints rule it out.
+2. **The `expectedReward` check is weaker than it looks.** It is a new precondition on the honest user's function. It turns a silent underpayment into a revert, but the owner can still front-run a claim and block it.
+
+## Fix
+
+The front-running attack works like this: the owner sees a pending `claimReward` and front-runs it with `setReward` to lower the payout. To stop it without changing `claimReward`, the reward can only stay the same or go up while it is unclaimed (`msg.value >= reward`). That means:
+
+* Whatever reward a claimer saw when they sent their transaction, they get at least that much, even if the owner's transaction is mined first.
+* Honest owners can still fund the reward for the first time (since `reward == 0`), replace it, or increase it. The previous reward is still refunded to the owner as before.
+* `claimReward` keeps its original signature and gets no new preconditions.
+
+Both functions also follow checks-effects-interactions: state is updated before the external transfer.
+
+```solidity
+pragma solidity ^0.4.16;
+
+contract EthTxOrderDependenceMinimal {
+    address public owner;
+    bool public claimed;
+    uint public reward;
+
+    function EthTxOrderDependenceMinimal() public {
+        owner = msg.sender;
+    }
+
+    function setReward() public payable {
+        require(!claimed);
+        require(msg.sender == owner);
+        // Anti-front-running: the owner can never lower the reward of a pending
+        // claim. A claimer always receives at least the reward they observed.
+        require(msg.value >= reward);
+
+        // Effects before interaction
+        uint oldReward = reward;
+        reward = msg.value;
+
+        // Refund the previous reward to the owner
+        owner.transfer(oldReward);
+    }
+
+    function claimReward(uint256 submission) public {
+        require(!claimed);
+        require(submission < 10);
+
+        // Effects before interaction
+        claimed = true;
+        uint amount = reward;
+
+        msg.sender.transfer(amount);
+    }
+}
+```
+
+## Notes for the regression tests
+
+* **Normal flow still works.** The owner calls `setReward{value: X}`, a user calls `claimReward(n)` with `n < 10`, and the user receives `X`. After that, `claimed == true` and later calls to either function revert.
+* **The attack is blocked.** A user's claim is pending at reward `X`, and the owner tries `setReward{value: Y}` with `Y < X`. The owner's transaction reverts, so the claim still pays `X`. If the owner raises the reward instead, the claimer gets more, which is not harmful.
+* **`reward` is not zeroed after a claim.** This keeps the original observable state. It is safe because `claimed` permanently blocks both functions afterwards.

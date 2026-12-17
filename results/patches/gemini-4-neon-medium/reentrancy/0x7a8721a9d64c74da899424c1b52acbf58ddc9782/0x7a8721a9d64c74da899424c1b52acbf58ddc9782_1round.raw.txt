@@ -1,0 +1,98 @@
+### Fixes Applied
+
+1. **Reentrancy in `PrivateDeposit.CashOut`**: Applied the **Checks-Effects-Interactions** pattern by deducting `balances[msg.sender] -= _am` *before* making the external call, and wrapped `msg.sender.call.value(_am)()` in `require(...)` so the balance update is reverted if the transfer fails.
+2. **Unrestricted array growth in `Log.AddMessage`**: Added ownership tracking (`owner = msg.sender` in the `Log` constructor) and an `onlyOwner` modifier on `AddMessage` so arbitrary external callers cannot push user-controlled entries into `History`.
+3. **`tx.origin` authorization in `PrivateDeposit.onlyOwner`**: Replaced `tx.origin == owner` with `msg.sender == owner` to prevent phishing attacks.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+    address public owner;
+
+    Log TransferLog;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function PrivateDeposit() public
+    {
+        owner = msg.sender;
+        TransferLog = new Log();
+    }
+
+    function setLog(address _lib) public onlyOwner
+    {
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value >= MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am) public
+    {
+        if(_am <= balances[msg.sender])
+        {
+            balances[msg.sender] -= _am;
+            require(msg.sender.call.value(_am)());
+            TransferLog.AddMessage(msg.sender, _am, "CashOut");
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public
+    {
+        owner = msg.sender;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

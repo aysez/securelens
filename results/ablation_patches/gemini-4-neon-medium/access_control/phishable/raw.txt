@@ -1,0 +1,27 @@
+### Review of the Current Patched Version
+
+- **Vulnerability fix (correct):** Replacing `require(tx.origin == owner)` with `require(msg.sender == owner)` in `withdrawAll` removes the `tx.origin` phishing vulnerability.
+- **Unnecessary preconditions (should be removed):**
+  1. `require(_owner != address(0))` in the constructor adds a new precondition that is not needed to prevent the `tx.origin` attack.
+  2. `require(_recipient != address(0))` in `withdrawAll` adds a new precondition on an honest owner's call that is not needed to prevent the attack.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.22;
+
+contract Phishable {
+    address public owner;
+
+    constructor(address _owner) public {
+        owner = _owner;
+    }
+
+    function() public payable {} // collect ether
+
+    function withdrawAll(address _recipient) public {
+        require(msg.sender == owner);
+        _recipient.transfer(address(this).balance);
+    }
+}
+```

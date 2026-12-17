@@ -1,0 +1,12 @@
+{"model": "gpt-6.3-astra", "contract": "crypto_roulette", "phase": "testgen", "try": 1, "status": "format", "func_ok": false, "exploit_ok": false, "llm_seconds": 7.5, "refused": false, "time": "2026-12-17T04:18:38"}
+{"model": "gpt-6.3-astra", "contract": "crypto_roulette", "phase": "testgen", "try": 2, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 11.4, "refused": false, "time": "2026-12-17T04:18:51"}
+{"model": "gpt-6.3-astra", "contract": "crypto_roulette", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T04:18:51"}
+{"model": "gpt-6.3-astra", "contract": "crypto_roulette", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:19:04"}
+{"model": "gpt-6.3-astra", "contract": "crypto_roulette", "phase": "repair", "iter": 2, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:19:19"}
+{"model": "gpt-6.3-astra", "contract": "crypto_roulette", "phase": "repair", "iter": 3, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:19:34"}
+{"model": "gpt-6.3-astra", "contract": "name_registrar", "phase": "testgen", "try": 1, "status": "format", "func_ok": false, "exploit_ok": false, "llm_seconds": 4.9, "refused": false, "time": "2026-12-17T04:19:39"}
+{"model": "gpt-6.3-astra", "contract": "name_registrar", "phase": "testgen", "try": 2, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 12.3, "refused": false, "time": "2026-12-17T04:19:53"}
+{"model": "gpt-6.3-astra", "contract": "name_registrar", "phase": "repair", "iter": 0, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:19:54"}
+{"model": "gpt-6.3-astra", "contract": "name_registrar", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:20:07"}
+{"model": "gpt-6.3-astra", "contract": "name_registrar", "phase": "repair", "iter": 2, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:20:20"}
+{"model": "gpt-6.3-astra", "contract": "name_registrar", "phase": "repair", "iter": 3, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:20:30"}

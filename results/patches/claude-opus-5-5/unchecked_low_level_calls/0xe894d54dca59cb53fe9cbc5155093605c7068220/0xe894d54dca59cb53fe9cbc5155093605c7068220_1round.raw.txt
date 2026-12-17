@@ -1,0 +1,36 @@
+# Fixed Contract
+
+The flagged issue is the ignored return value of `caddress.call(...)`. A low-level `call` does not revert when the callee fails. It just returns `false`. In the original code, a failed `transferFrom` (for example from insufficient allowance or balance, or a token that returns `false`) is silently skipped, and the function still returns `true`. The airdrop then looks successful even though some or all recipients received nothing.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract airDrop {
+
+    function transfer(address from, address caddress, address[] _tos, uint v, uint _decimals) public returns (bool) {
+        require(_tos.length > 0);
+        require(from == msg.sender);   // only the token owner can airdrop their own tokens
+
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        uint _value = v * 10 ** _decimals;
+
+        for (uint i = 0; i < _tos.length; i++) {
+            // Check the low-level call result; revert the whole airdrop if any transfer fails
+            require(caddress.call(id, from, _tos[i], _value));
+        }
+        return true;
+    }
+}
+```
+
+## Changes
+
+1. **Checked the call's return value.** Wrapping the call in `require(...)` makes any failed `transferFrom` revert the entire transaction. Partial or silent failures can no longer happen.
+
+2. **Added `require(from == msg.sender)`.** The original contract had a second problem. `transferFrom` is executed with this contract as the spender, so any user who approved this contract could have their approved tokens sent anywhere by anyone who passes their address as `from`. Restricting `from` to the caller closes that hole.
+   - If you only want the minimal fix for the reported warning, you can remove this line. That is not recommended.
+
+## Optional further hardening
+
+- **Check the returned data, not just call success.** `require(caddress.call(...))` only confirms the call did not revert. A token that returns `false` without reverting would still pass. With a newer compiler (≥0.5), you can decode the returned bool, or use OpenZeppelin's `SafeERC20.safeTransferFrom`.
+- **Use SafeMath for `v * 10 ** _decimals`.** This prevents overflow.

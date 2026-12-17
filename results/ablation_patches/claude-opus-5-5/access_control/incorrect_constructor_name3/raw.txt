@@ -1,0 +1,50 @@
+The patched version fixes the core bug. Because it uses `constructor()`, `owner` is set only once, at deployment. The original `Constructor()` was a plain public function, so anyone could call it to become owner and then call `withdraw()`.
+
+However, the patch also deleted the public `Constructor()` function, which changes the contract's public interface. The version below restores `Constructor()` as a harmless no-op. The ABI stays the same, and the function can no longer change the owner. It doesn't revert either, so it adds no new precondition for callers.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Real constructor: runs exactly once, at deployment.
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Kept for public-interface compatibility with the original contract.
+    // It can no longer take ownership: owner is always set by the real
+    // constructor at deployment, so this assignment never runs afterwards.
+    function Constructor()
+        public
+    {
+        if (owner == address(0)) {
+            owner = msg.sender;
+        }
+    }
+
+    function () external payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+How this meets the two requirements:
+
+1. **The vulnerability is removed.** Ownership is set only by the real `constructor`. Calling `Constructor()` after deployment never changes `owner`, so an attacker can't take ownership and call `withdraw()`.
+2. **Normal behaviour is preserved.**
+   - Anyone can still send Ether to the contract through the payable fallback function.
+   - The deployer, who is the owner, can still withdraw the full balance.
+   - Every original public or external function, including `Constructor()`, is still present and callable.
+   - No new `require` checks were added.

@@ -1,0 +1,93 @@
+### Vulnerabilities Fixed
+
+1. **Reentrancy in `ETH_VAULT.CashOut`**
+   - Applied the **Checks-Effects-Interactions (CEI)** pattern: `balances[msg.sender]` is now decremented *before* any external call.
+   - Replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)`, which reverts on failure and limits forwarded gas.
+   - Added a `noReentrant` guard across `Deposit` and `CashOut` to prevent both single-function and cross-function reentrancy.
+   - Removed `payable` from `CashOut` and changed the `Deposit` threshold check to `require(msg.value > MinDeposit)` so deposits below the minimum are reverted rather than silently lost.
+
+2. **User-Controlled Array Length in `Log`**
+   - Replaced the unbounded dynamic array `Message[] public History` (and `History.push(LastMsg)`) with a `mapping (uint => Message) public History` and a `HistoryLength` counter, preserving the `History(uint)` getter interface while eliminating array-length manipulation.
+   - Removed the redundant storage variable `LastMsg` and added a `MessageAdded` event.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+
+    Log TransferLog;
+
+    uint public MinDeposit = 1 ether;
+
+    bool private locked;
+
+    modifier noReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function ETH_VAULT(address _log)
+    public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    noReentrant
+    {
+        require(msg.value > MinDeposit);
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    noReentrant
+    {
+        require(_am <= balances[msg.sender]);
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+        msg.sender.transfer(_am);
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    mapping (uint => Message) public History;
+    uint public HistoryLength;
+
+    event MessageAdded(address indexed Sender, uint Val, string Data, uint Time);
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        History[HistoryLength] = Message({
+            Sender: _adr,
+            Data: _data,
+            Val: _val,
+            Time: now
+        });
+        HistoryLength++;
+        MessageAdded(_adr, _val, _data, now);
+    }
+}
+```

@@ -1,0 +1,85 @@
+The previous patch broke the `functional check` test because it added an `onlyAuthorized` modifier to `Log.AddMessage` requiring `msg.sender == owner || msg.sender == bank`, while `deployBank()` deploys `Log` and `Private_Bank` without ever calling `setBank`. As a result, every `Deposit` and `CashOut` call reverted when `Private_Bank` tried to log the message.
+
+To fix both issues while preserving the original public interface and honest-user behavior:
+1. Restore `Log` to its original implementation (removing the uninitialized `onlyAuthorized` restriction).
+2. Fix the reentrancy vulnerability in `Private_Bank.CashOut` using the Checks-Effects-Interactions pattern (updating `balances[msg.sender]` before sending Ether), a `nonReentrant` guard, and `msg.sender.transfer(_am)`.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Private_Bank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function Private_Bank(address _log)
+    public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        if(_am <= balances[msg.sender])
+        {
+            balances[msg.sender] -= _am;
+            TransferLog.AddMessage(msg.sender, _am, "CashOut");
+            msg.sender.transfer(_am);
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

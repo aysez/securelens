@@ -1,0 +1,73 @@
+## Vulnerability
+
+`blockhash(n)` returns `0x0` for any block more than **256 blocks** in the past. An attacker can:
+
+1. Call `lockInGuess(0x0000...0000)` with 1 ether.
+2. Wait more than 256 blocks.
+3. Call `settle()`. `blockhash(guesses[msg.sender].block)` now returns `0x0`, which matches the guess, so the attacker drains 2 ether.
+
+The fix is to make `settle()` only accept a settlement while the target block's hash is still available. A late settlement counts as a loss, and an all-zero answer is never accepted.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract PredictTheBlockHashChallenge {
+
+    struct Guess {
+        uint256 block;
+        bytes32 guess;
+    }
+
+    mapping(address => Guess) guesses;
+
+    constructor() public payable {
+        require(msg.value == 1 ether);
+    }
+
+    function lockInGuess(bytes32 hash) public payable {
+        require(guesses[msg.sender].block == 0);
+        require(msg.value == 1 ether);
+
+        guesses[msg.sender].guess = hash;
+        guesses[msg.sender].block = block.number + 1;
+    }
+
+    function settle() public {
+        uint256 targetBlock = guesses[msg.sender].block;
+
+        require(targetBlock != 0);               // must have an active guess
+        require(block.number > targetBlock);     // target block must be mined
+
+        bytes32 answer = blockhash(targetBlock);
+        bytes32 userGuess = guesses[msg.sender].guess;
+
+        // Reset state before any external interaction (checks-effects-interactions)
+        guesses[msg.sender].block = 0;
+        guesses[msg.sender].guess = bytes32(0);
+
+        // blockhash is only available for the most recent 256 blocks.
+        // Past that it returns 0, which would let a guess of 0x0 always win.
+        // Settling too late is therefore treated as a loss.
+        if (block.number - targetBlock > 256 || answer == bytes32(0)) {
+            return;
+        }
+
+        if (userGuess == answer) {
+            msg.sender.transfer(2 ether);
+        }
+    }
+}
+```
+
+## Summary of Changes
+
+| Issue | Fix |
+|---|---|
+| `blockhash` returns `0` after 256 blocks, so a guess of `0x0` always wins | `settle()` treats settlements more than 256 blocks late, or with a zero answer, as a loss |
+| `settle()` could be called without an active guess | Added `require(targetBlock != 0)` |
+| State not fully cleared | Reset both `block` and `guess` before the transfer (checks-effects-interactions) |
+| Struct name `guess` clashes with its own field name | Renamed the struct to `Guess` for clarity |
+
+**Alternative design:** if you'd rather not penalize users who settle late, you can refund the 1 ether stake when the window has expired instead of returning silently. Either way, a stale `blockhash` must never be compared against the guess.

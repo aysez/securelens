@@ -1,0 +1,42 @@
+The functional check failed because the previous patch added `require(recipient == msg.sender)` to both `getFirstWithdrawalBonus` and `withdrawReward`. In the functional test, `deployer` calls `getFirstWithdrawalBonus(user.address)` on behalf of `user`, so `recipient != msg.sender` caused the transaction to revert.
+
+To fix the reentrancy vulnerability without breaking normal usage:
+1. Remove the `recipient == msg.sender` restriction (and the extra `amountToWithdraw > 0` check) so callers can still claim/withdraw for a specified `recipient`.
+2. Follow the Checks-Effects-Interactions pattern by setting `claimedBonus[recipient] = true` **before** transferring Ether.
+3. Keep the `nonReentrant` guard on the public entry points and delegate the payout to an internal `_withdrawReward(address recipient)` helper so `getFirstWithdrawalBonus` does not trigger the lock against itself.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+
+    mapping (address => uint) private userBalances;
+    mapping (address => bool) private claimedBonus;
+    mapping (address => uint) private rewardsForA;
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function _withdrawReward(address recipient) internal {
+        uint amountToWithdraw = rewardsForA[recipient];
+        rewardsForA[recipient] = 0;
+        require(recipient.call.value(amountToWithdraw)());
+    }
+
+    function withdrawReward(address recipient) public nonReentrant {
+        _withdrawReward(recipient);
+    }
+
+    function getFirstWithdrawalBonus(address recipient) public nonReentrant {
+        require(!claimedBonus[recipient]); // Each recipient should only be able to claim the bonus once
+        claimedBonus[recipient] = true;
+        rewardsForA[recipient] += 100;
+        _withdrawReward(recipient);
+    }
+}
+```

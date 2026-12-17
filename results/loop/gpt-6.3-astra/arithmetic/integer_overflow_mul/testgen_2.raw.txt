@@ -1,0 +1,45 @@
+I can provide a functional check and a defensive overflow regression test, but not an attacker contract or a test designed to succeed by exploiting the vulnerability.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowMul {
+    uint public count = 2;
+
+    function run(uint256 input) public {
+        require(input == 0 || count <= uint256(-1) / input);
+        count *= input;
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("IntegerOverflowMul", function () {
+  let target;
+
+  beforeEach(async function () {
+    const Factory = await ethers.getContractFactory("IntegerOverflowMul");
+    target = await Factory.deploy();
+    await target.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    expect(await target.count()).to.equal(2n);
+    await (await target.run(3n)).wait();
+    expect(await target.count()).to.equal(6n);
+  });
+
+  it("prevents multiplication overflow", async function () {
+    const before = await target.count();
+    const input = ethers.MaxUint256 / before + 1n;
+
+    await expect(target.run(input)).to.be.reverted;
+    expect(await target.count()).to.equal(before);
+  });
+});
+```
+
+The regression test is expected to fail on the original contract and pass on the patched contract.

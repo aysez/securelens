@@ -1,0 +1,122 @@
+Here's the fixed contract. It applies the checks-effects-interactions pattern, adds a reentrancy guard, and limits who can write to the log.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_FUND
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    uint lastBlock;
+
+    bool private locked;
+
+    modifier noReentrancy() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function ETH_FUND(address _log)
+    public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    noReentrancy
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            lastBlock = block.number;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    noReentrancy
+    {
+        require(_am <= balances[msg.sender]);
+        require(block.number > lastBlock);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable{}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public {
+        owner = msg.sender;
+    }
+
+    // Lets the deployer hand logging rights to the ETH_FUND contract
+    function setOwner(address _newOwner) public onlyOwner {
+        require(_newOwner != address(0));
+        owner = _newOwner;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## What changed
+
+**1. Reentrancy in `CashOut` (the critical bug)**
+- **Before:** The contract sent ether with `msg.sender.call.value(_am)()`, which forwards all remaining gas, and only then subtracted the balance. A malicious contract's fallback could call `CashOut` again before its balance changed and drain the fund.
+- **After:**
+  - **Checks-effects-interactions:** `balances[msg.sender] -= _am` now runs *before* any ether is sent.
+  - **`transfer()` instead of `call.value()`:** it forwards only 2300 gas, which is not enough to re-enter, and it reverts automatically on failure.
+  - **`noReentrancy` mutex** on `CashOut` and `Deposit`, which also blocks cross-function reentrancy through `balances`.
+  - **`require`** replaces the silent `if` checks, so invalid withdrawals revert.
+  - **`payable` removed** from `CashOut`, since it should never receive ether.
+
+**2. Unrestricted writes to `History` in `Log`**
+- **Before:** Anyone could call `AddMessage`, so any user could grow the array without limit and add fake entries. In the original honeypot, the attacker deployed a malicious `Log` and used it to trap depositors.
+- **After:** `AddMessage` is `onlyOwner`. After deploying `Log` and then `ETH_FUND(logAddress)`, call `Log.setOwner(ETH_FUND_address)` so only the fund can write log entries.
+
+**Deployment note:** Make sure `_log` points to a `Log` contract you have verified. The well-known exploit of this pattern passes in a malicious logger that reverts on `"CashOut"`.

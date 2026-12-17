@@ -1,0 +1,91 @@
+The supplied test file contains no exploit test. Both tests check legitimate behaviour, and the attacker contract only accepts Ether. Consequently, there is no way to verify the reported exploit result from the supplied code.
+
+The following contract removes timestamp-based randomness, preserves the public interface, and allows consecutive ticket purchases without requiring players to wait for a previous draw.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract EtherLotto {
+    uint constant TICKET_AMOUNT = 10;
+    uint constant FEE_AMOUNT = 1;
+
+    address public bank;
+    uint public pot;
+
+    struct Ticket {
+        address player;
+        uint drawBlock;
+    }
+
+    mapping(uint => Ticket) private tickets;
+    uint private firstTicket;
+    uint private nextTicket;
+
+    function EtherLotto() public {
+        bank = msg.sender;
+    }
+
+    function play() public payable {
+        require(msg.value == TICKET_AMOUNT);
+
+        if (firstTicket < nextTicket) {
+            Ticket storage ticket = tickets[firstTicket];
+
+            if (block.number > ticket.drawBlock) {
+                bytes32 drawHash = block.blockhash(ticket.drawBlock);
+
+                if (drawHash == bytes32(0)) {
+                    // Reschedule expired draws using a future block.
+                    ticket.drawBlock = block.number + 1;
+                } else {
+                    address participant = ticket.player;
+
+                    uint random = uint(keccak256(
+                        drawHash,
+                        participant,
+                        firstTicket,
+                        address(this)
+                    )) % 2;
+
+                    delete tickets[firstTicket];
+                    firstTicket++;
+
+                    if (random == 0) {
+                        // Reserve the funds belonging to unresolved tickets.
+                        uint reserved = (nextTicket - firstTicket)
+                            * TICKET_AMOUNT;
+
+                        uint prize = pot - reserved - FEE_AMOUNT;
+
+                        pot = reserved;
+
+                        bank.transfer(FEE_AMOUNT);
+                        participant.transfer(prize);
+                    }
+                }
+            }
+        }
+
+        tickets[nextTicket] = Ticket({
+            player: msg.sender,
+            drawBlock: block.number + 1
+        });
+
+        nextTicket++;
+        pot += msg.value;
+    }
+}
+```
+
+**Expected results for the supplied tests**
+
+| Test | Expected result |
+|---|---|
+| Functional check | Pass |
+| Rejects incorrect ticket amounts | Pass |
+| Timestamp-based winner prediction | Removed |
+| Reported exploit test | Cannot verify without its code |
+
+**Important limitation:** Future block hashes still permit some block-producer influence, and settlement requires subsequent calls to `play()`. Fully manipulation-resistant lottery randomness would require a stronger randomness mechanism, such as a verifiable randomness service, which generally requires additional integration or interface changes.
+
+I have not executed the contract or tests, as requested.

@@ -1,0 +1,117 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract ACCURAL_DEPOSIT
+{
+    mapping(address => uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+
+    bool intitalized;
+    bool private locked;
+
+    function SetMinSum(uint _val)
+    public
+    {
+        if (intitalized) revert();
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        if (intitalized) revert();
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    {
+        // Prevent recursive withdrawals.
+        require(!locked);
+
+        if (balances[msg.sender] >= MinSum &&
+            balances[msg.sender] >= _am)
+        {
+            locked = true;
+
+            // Update accounting before transferring Ether.
+            balances[msg.sender] -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                balances[msg.sender] += _am;
+            }
+
+            locked = false;
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+The correction preserves the original contract's public interface and behavior while addressing reentrancy through two complementary protections.
+
+- **Checks-effects-interactions** updates the withdrawal balance before transferring Ether.
+- **Reentrancy protection** prevents recursive calls to `Collect`.
+- **Failed transfers** restore the original balance without introducing a new transaction revert.
+- **Backward compatibility** preserves payable withdrawals, zero-value operations, initialization behavior, logging history, and existing configuration functions.
+
+The unrelated ownership restrictions, additional validation requirements, and logging interface changes introduced by the proposed patch have been removed.
+
+The original hardcoded logger address is retained for compatibility. On a local Hardhat network, configure a deployed `LogFile` using `SetLogFile` before calling `Initialized`.
+
+The contract has been reviewed statically and has not been compiled or executed, as requested.

@@ -1,0 +1,5 @@
+contract,patch,status,seconds,detail
+auction,ORIGINAL,not_mitigated,1.2,[]
+dos_address,ORIGINAL,not_mitigated,1.4,[]
+dos_number,ORIGINAL,not_mitigated,1.4,[]
+dos_simple,ORIGINAL,not_mitigated,1.1,[]

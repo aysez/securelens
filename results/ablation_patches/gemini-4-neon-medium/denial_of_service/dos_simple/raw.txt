@@ -1,0 +1,32 @@
+### Review of the Current Patched Version
+
+1. **Broken public interface**: The patch changed `ifillArray()` to `ifillArray(uint256 count)` and added new public state variables (`MAX_LENGTH`, `MAX_BATCH_SIZE`, `currentRound`, `listLength`) and a new public function (`getAddress`). Callers expecting the original zero-argument `ifillArray()` will fail.
+2. **Added precondition and altered behavior**: Adding `require(count > 0 && count <= MAX_BATCH_SIZE, ...)` introduces a new precondition on `ifillArray`, and capping batches at 50 changes how many calls are needed before `ifillArray()` resets and returns `false` (30 calls instead of 5).
+3. **Unnecessary storage loop**: Because every iteration of the original loop pushes the exact same value (`msg.sender`) 350 times, recording a single batch entry per call preserves the exact logical sequence and 5-call-then-reset cycle in **O(1)** gas, eliminating both the 350-`SSTORE` fill loop and the O(n) `listAddresses = new address[](0)` reset.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosOneFunc {
+    uint256 private constant MAX_LENGTH = 1500;
+    uint256 private constant BATCH_SIZE = 350;
+
+    uint256 private currentRound;
+    uint256 private listLength;
+    mapping(uint256 => mapping(uint256 => address)) private listBatches;
+
+    function ifillArray() public returns (bool) {
+        if (listLength < MAX_LENGTH) {
+            listBatches[currentRound][listLength / BATCH_SIZE] = msg.sender;
+            listLength += BATCH_SIZE;
+            return true;
+        } else {
+            currentRound += 1;
+            listLength = 0;
+            return false;
+        }
+    }
+}
+```

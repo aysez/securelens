@@ -1,0 +1,122 @@
+The contract had two problems:
+
+1. **Reentrancy in `Collect`.** Ether was sent with `msg.sender.call.value(_am)()` before `acc.balance` was reduced. A malicious contract could re-enter `Collect` from its fallback function and withdraw repeatedly against the same balance.
+2. **Unrestricted `Log.AddMessage`.** Anyone could call it and grow the `History` array without limit. Also, because the log address was passed in at deployment, a deployer could supply a malicious "Log" contract. That is a known honeypot trick.
+
+### Fixed contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract W_WALLET
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log public LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor() public {
+        // The wallet deploys its own Log, so it becomes the Log's only authorized writer
+        LogFile = new Log();
+    }
+
+    function Put(uint _unlockTime)
+        public
+        payable
+        nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+
+        // Interaction
+        require(msg.sender.call.value(_am)());
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+        public
+        payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;   // the W_WALLET contract that deployed it
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+        onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+### What changed
+
+- **Checks-effects-interactions.** `acc.balance -= _am` now runs before the external call. If the call fails, `require` reverts the whole transaction, so the balance deduction is rolled back.
+- **`nonReentrant` modifier** on `Put` and `Collect`. This blocks both same-function and cross-function reentrancy through `Acc`.
+- **`Collect` is no longer `payable`.** It never needed to accept Ether.
+- **`Log.AddMessage` is restricted by `onlyOwner`.** Only the wallet can append entries, so outsiders can no longer grow `History`.
+- **The wallet deploys its own `Log`.** The constructor no longer takes an external log address, which closes the malicious-logger honeypot vector.
+- **Modernized syntax.** `var` became an explicit `Holder storage` reference, and the old-style constructor became `constructor()`.

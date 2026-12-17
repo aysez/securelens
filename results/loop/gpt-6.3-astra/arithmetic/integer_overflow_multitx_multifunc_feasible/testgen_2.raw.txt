@@ -1,0 +1,50 @@
+I can provide a defensive regression test for normal behavior and arithmetic safety, but I can’t provide an attacker contract or a test designed to demonstrate successful exploitation.
+
+```solidity
+pragma solidity ^0.4.23;
+
+interface ICounter {
+    function init() external;
+    function run(uint256 input) external;
+    function count() external view returns (uint256);
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("IntegerOverflowMultiTxMultiFuncFeasible", function () {
+  let target;
+
+  beforeEach(async function () {
+    const Factory = await ethers.getContractFactory(
+      "IntegerOverflowMultiTxMultiFuncFeasible"
+    );
+    target = await Factory.deploy();
+    await target.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    expect(await target.count()).to.equal(1n);
+
+    await (await target.run(1)).wait();
+    expect(await target.count()).to.equal(1n);
+
+    await (await target.init()).wait();
+    await (await target.run(1)).wait();
+    expect(await target.count()).to.equal(0n);
+  });
+
+  it("security regression: zero subtraction preserves count", async function () {
+    await (await target.init()).wait();
+
+    const before = await target.count();
+    await (await target.run(0)).wait();
+
+    expect(await target.count()).to.equal(before);
+  });
+});
+```
+
+The second test checks a safe arithmetic boundary. It does not establish whether the underflow vulnerability has been repaired.

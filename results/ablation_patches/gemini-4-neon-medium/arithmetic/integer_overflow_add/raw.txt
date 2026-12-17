@@ -1,0 +1,23 @@
+### Review
+
+The current patched version is already correct and completely fixes the integer overflow vulnerability:
+
+1. **Overflow protection:** For unsigned 256-bit integers `count` and `input`, `newCount = count + input` wraps around modulo $2^{256}$ if and only if `count + input >= 2^256`. Since `input <= 2^256 - 1`, any overflow strictly satisfies `newCount < count`, so `require(newCount >= count);` reverts every overflowing transaction and leaves `count` unchanged.
+2. **Normal behavior preserved:** For all non-overflowing values (`count + input <= 2^256 - 1`), `newCount >= count` always holds, so honest calls behave identically to the original contract.
+3. **Interface & compiler compatibility:** The contract name, state variable (`uint public count = 1`), and function signature (`run(uint256 input) public`) are unchanged, and `require(newCount >= count);` (without a revert string) is valid in Solidity `^0.4.19`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowAdd {
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        uint256 newCount = count + input;
+        require(newCount >= count);
+        count = newCount;
+    }
+}
+```

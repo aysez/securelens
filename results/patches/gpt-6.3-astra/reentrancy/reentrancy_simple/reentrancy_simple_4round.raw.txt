@@ -1,0 +1,30 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract Reentrance {
+    mapping(address => uint) userBalance;
+
+    function getBalance(address u) public constant returns (uint) {
+        return userBalance[u];
+    }
+
+    function addToBalance() public payable {
+        userBalance[msg.sender] += msg.value;
+    }
+
+    function withdrawBalance() public {
+        uint amount = userBalance[msg.sender];
+
+        // Checks
+        require(amount > 0);
+
+        // Effects
+        userBalance[msg.sender] = 0;
+
+        // Interactions
+        require(msg.sender.call.value(amount)());
+    }
+}
+```
+
+**Fix:** The contract follows the Checks-Effects-Interactions pattern by resetting the user's balance before transferring Ether. This prevents reentrant withdrawals of the same balance. If the transfer fails, `require` reverts the transaction and restores the original balance.

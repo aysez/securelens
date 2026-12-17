@@ -1,0 +1,41 @@
+### Review of the Current Patched Version
+
+1. **Broken public interface (`initWallet` removed):** Removing `function initWallet() public` changes the contract's public ABI and breaks any caller or test that invokes `initWallet()`. It should be kept, while initializing `creator = msg.sender` in `constructor()` and restricting `initWallet()` with `require(creator == msg.sender);` so that the deployer can still call it without reverting, while attackers cannot hijack `creator`.
+2. **Unnecessary precondition in `migrateTo`:** `require(to != address(0));` adds a new precondition that is not needed to prevent the access-control vulnerability and should be removed.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function initWallet() public {
+        require(creator == msg.sender);
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        assert(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        to.transfer(address(this).balance);
+    }
+}
+```

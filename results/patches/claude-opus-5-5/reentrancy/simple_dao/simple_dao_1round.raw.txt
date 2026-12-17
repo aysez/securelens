@@ -1,0 +1,51 @@
+Here's the fixed contract using the Checks-Effects-Interactions pattern plus a reentrancy guard:
+
+```solidity
+pragma solidity ^0.4.2;
+
+contract SimpleDAO {
+    mapping (address => uint) public credit;
+    bool private locked;
+
+    modifier noReentrancy() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function donate(address to) payable noReentrancy {
+        credit[to] += msg.value;
+    }
+
+    function withdraw(uint amount) noReentrancy {
+        // Checks
+        require(credit[msg.sender] >= amount);
+
+        // Effects: update state BEFORE the external call
+        credit[msg.sender] -= amount;
+
+        // Interactions
+        bool res = msg.sender.call.value(amount)();
+        require(res);
+    }
+
+    function queryCredit(address to) constant returns (uint) {
+        return credit[to];
+    }
+}
+```
+
+**What changed and why:**
+
+1. **State update moved before the external call.** In the original, an attacker's fallback function could call `withdraw` again before `credit[msg.sender]` was reduced. The balance check would still pass, so the attacker could drain the contract. The balance is now reduced first, so any reentrant call sees the updated balance and fails the check.
+
+2. **Reentrancy guard (`noReentrancy`).** This blocks cross-function reentrancy, which the analyzer also flagged. During the external call, an attacker can no longer re-enter `withdraw` or `donate` and modify `credit`.
+
+3. **The call result is checked (`require(res)`).** If the transfer fails, the whole transaction reverts, including the balance deduction. Funds can't be silently lost.
+
+4. **`require` replaces `if`.** A withdrawal with insufficient credit now reverts instead of silently doing nothing.
+
+5. **`queryCredit` is marked `constant`.** It's a read-only function, so it no longer needs a transaction to call.
+
+**Alternative:** you could replace `msg.sender.call.value(amount)()` with `msg.sender.transfer(amount)`. It forwards only 2300 gas, which prevents reentrancy on its own. However, it can break withdrawals to contract wallets that need more gas. The Checks-Effects-Interactions pattern combined with the guard is the more robust fix.

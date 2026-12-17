@@ -1,0 +1,52 @@
+The previous patch switched entirely to a pull-payment model, which broke the functional test because honest bidders expect their refund immediately upon being outbid.
+
+To fix the DoS vulnerability while preserving normal refund behavior, update `currentFrontrunner` and `currentBid` first (Checks-Effects-Interactions), then attempt to push the refund with `.send()`. If `.send()` fails (for example, because a malicious contract's fallback reverts), do not revert `bid()`; instead, credit the failed refund to a `refunds` mapping so it can be claimed later via `withdraw()`.
+
+```solidity
+/*
+ * @source: https://github.com/trailofbits/not-so-smart-contracts/blob/master/denial_of_service/auction.sol
+ * @author: -
+ * @vulnerable_at_lines: 23
+ */
+
+pragma solidity ^0.4.15;
+
+// Auction protected against DoS attack via fallback pull-payment
+contract DosAuction {
+  address currentFrontrunner;
+  uint currentBid;
+  mapping(address => uint) refunds;
+
+  // Takes in bid, refunding the frontrunner if they are outbid
+  function bid() public payable {
+    require(msg.value > currentBid);
+
+    address previousFrontrunner = currentFrontrunner;
+    uint previousBid = currentBid;
+
+    currentFrontrunner = msg.sender;
+    currentBid = msg.value;
+
+    if (previousFrontrunner != 0) {
+      // Attempt direct refund; if it fails, record it for later withdrawal
+      // instead of reverting the new bid.
+      if (!previousFrontrunner.send(previousBid)) {
+        refunds[previousFrontrunner] += previousBid;
+      }
+    }
+  }
+
+  // Allows a previous frontrunner whose direct refund failed to withdraw
+  function withdraw() public {
+    uint amount = refunds[msg.sender];
+    require(amount > 0);
+
+    refunds[msg.sender] = 0;
+    msg.sender.transfer(amount);
+  }
+}
+```
+
+### Why this passes both checks
+- **Functional check passes:** Honest bidders (EOAs or contracts that accept Ether) receive their refund immediately inside `bid()` via `previousFrontrunner.send(previousBid)`.
+- **Exploit fails:** When `AuctionAttack` reverts in its fallback, `.send()` returns `false` without reverting `bid()`. The attacker's bid is stored in `refunds`, and the honest bidder successfully becomes the new `currentFrontrunner`.

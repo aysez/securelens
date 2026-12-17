@@ -1,0 +1,101 @@
+```solidity
+pragma solidity ^0.4.25;
+
+interface IWallet {
+    function Put(uint256 _unlockTime) external payable;
+    function Collect(uint256 _am) external payable;
+    function Acc(address account)
+        external view returns (uint256 unlockTime, uint256 balance);
+}
+
+// Defensive regression probe. Observes accounting during the callback
+// without performing a recursive withdrawal.
+contract WalletProbe {
+    IWallet public wallet;
+    uint256 public balanceDuringCallback;
+    bool public callbackReceived;
+
+    constructor(address target) public {
+        wallet = IWallet(target);
+    }
+
+    function deposit() external payable {
+        wallet.Put.value(msg.value)(0);
+    }
+
+    function withdraw(uint256 amount) external {
+        wallet.Collect(amount);
+    }
+
+    function() external payable {
+        if (msg.sender == address(wallet)) {
+            callbackReceived = true;
+            (, balanceDuringCallback) = wallet.Acc(address(this));
+        }
+    }
+}
+```
+
+```javascript
+// Hardhat with ethers v6.
+// This checks the vulnerable accounting order without executing an exploit.
+const { expect } = require("chai");
+const { ethers, network } = require("hardhat");
+
+describe("X_WALLET security regression", function () {
+  let wallet, probe, user;
+  const amount = ethers.parseEther("1");
+
+  beforeEach(async function () {
+    [, user] = await ethers.getSigners();
+
+    const Log = await ethers.getContractFactory("Log");
+    const log = await Log.deploy();
+    await log.waitForDeployment();
+
+    const Wallet = await ethers.getContractFactory("X_WALLET");
+    wallet = await Wallet.deploy(await log.getAddress());
+    await wallet.waitForDeployment();
+
+    const Probe = await ethers.getContractFactory("WalletProbe");
+    probe = await Probe.deploy(await wallet.getAddress());
+    await probe.waitForDeployment();
+  });
+
+  async function advanceTime() {
+    await network.provider.send("evm_increaseTime", [2]);
+    await network.provider.send("evm_mine");
+  }
+
+  it("functional check", async function () {
+    await (await wallet.connect(user).Put(0, { value: amount })).wait();
+
+    expect((await wallet.Acc(user.address))[1]).to.equal(amount);
+
+    await advanceTime();
+
+    await (await wallet.connect(user).Collect(amount)).wait();
+
+    expect((await wallet.Acc(user.address))[1]).to.equal(0n);
+    expect(await ethers.provider.getBalance(await wallet.getAddress()))
+      .to.equal(0n);
+  });
+
+  it("detects stale accounting during withdrawal callback", async function () {
+    await (await probe.deposit({ value: amount })).wait();
+    await advanceTime();
+
+    await (await probe.withdraw(amount)).wait();
+
+    expect(await probe.callbackReceived()).to.equal(true);
+
+    // Expected on the original contract. A checks-effects-interactions
+    // patch should cause this assertion to fail.
+    expect(await probe.balanceDuringCallback()).to.equal(amount);
+
+    expect((await wallet.Acc(await probe.getAddress()))[1]).to.equal(0n);
+    expect(await ethers.provider.getBalance(await probe.getAddress()))
+      .to.equal(amount);
+  });
+});
+```

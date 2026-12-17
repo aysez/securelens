@@ -1,0 +1,35 @@
+**The problem:** `sudicideAnyone()` is `public` by default and has no access check. Any address can call it, destroy the contract, and receive its entire Ether balance through `selfdestruct(msg.sender)`.
+
+**The fix:** Record the deployer as `owner` in the constructor. Use an `onlyOwner` modifier so only the owner can call the destruct function, and send any remaining funds to the owner.
+
+```solidity
+pragma solidity ^0.4.0;
+
+contract SimpleSuicide {
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function SimpleSuicide() public {
+        owner = msg.sender;
+    }
+
+    function sudicideAnyone() public onlyOwner {
+        selfdestruct(owner);
+    }
+
+}
+```
+
+**What changed:**
+1. **`owner` state variable**: stores the privileged address.
+2. **Constructor**: sets `owner` to the deployer. It uses the old-style constructor, which matches `^0.4.0`. On `^0.4.22` or later, use `constructor() public { ... }` instead.
+3. **`onlyOwner` modifier**: reverts any call that does not come from `owner`.
+4. **Explicit `public` visibility**: makes the intended visibility clear rather than relying on the default.
+5. **`selfdestruct(owner)`**: funds always go to the trusted owner, not to whoever calls the function.
+
+If the contract does not need to be destructible, the safest fix is to remove the function entirely.

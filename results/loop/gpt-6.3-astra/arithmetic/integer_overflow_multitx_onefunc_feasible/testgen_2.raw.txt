@@ -1,0 +1,54 @@
+I can provide a functional test and a defensive regression test for arithmetic underflow, but I can’t provide an attacker contract or a test designed to succeed by exploiting the original contract.
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract ArithmeticReference {
+    function checkedSubtract(uint256 value, uint256 input)
+        public
+        pure
+        returns (uint256)
+    {
+        require(input <= value);
+        return value - input;
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("IntegerOverflowMultiTxOneFuncFeasible", function () {
+  let target;
+
+  beforeEach(async function () {
+    const Factory = await ethers.getContractFactory(
+      "IntegerOverflowMultiTxOneFuncFeasible"
+    );
+    target = await Factory.deploy();
+    await target.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    expect(await target.count()).to.equal(1n);
+
+    await (await target.run(0n)).wait();
+    expect(await target.count()).to.equal(1n);
+
+    await (await target.run(1n)).wait();
+    expect(await target.count()).to.equal(0n);
+  });
+
+  it("security regression: rejects arithmetic underflow", async function () {
+    await (await target.run(0n)).wait();
+
+    const balance = await target.count();
+    await expect(target.run(balance + 1n)).to.be.reverted;
+
+    expect(await target.count()).to.equal(balance);
+  });
+});
+```
+
+The regression test is expected to fail on the original contract and pass on a correctly patched implementation that reverts on underflow.

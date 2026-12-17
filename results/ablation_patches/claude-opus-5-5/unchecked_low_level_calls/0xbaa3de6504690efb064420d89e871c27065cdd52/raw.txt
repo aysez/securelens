@@ -1,0 +1,65 @@
+# Fixed VaultProxy Contract
+
+## Review of the current patch
+
+The current patch does fix the unchecked call, but it also changes how honest users interact with the contract:
+
+| Change in current patch | Problem |
+|---|---|
+| `proxy()` given `onlyOwner` | This is a new access restriction. Anyone could call `proxy()` before. The vulnerability was only the ignored return value, not who can call it. |
+| `onlyOwner` changed from `if` to `require` | Non-owner calls to `withdraw` and `transferOwner` used to do nothing quietly. Now they revert. |
+| `withdraw` changed from `if` to `require` | Calls that used to succeed silently now revert. |
+| `VaultProxy.Owner` removed and `Vault()` rewritten | This changes what the public `Owner()` getter returns and what `Vault()` does. The original `Vault()` was not exploitable: it wrote to the shadowing `VaultProxy.Owner`, but the `onlyOwner` modifier checks `Proxy.Owner`. |
+| `transferOwner` rejects `address(0)` | This is a new check that the fix does not need. |
+
+## Corrected contract
+
+The fix below only checks the low-level call result. It also keeps one harmless change: `withdraw` now decreases the deposit balance before sending funds.
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract Proxy  {
+    modifier onlyOwner { if (msg.sender == Owner) _; } address Owner = msg.sender;
+    function transferOwner(address _owner) public onlyOwner { Owner = _owner; }
+    function proxy(address target, bytes data) public payable {
+        // FIX: the return value of the low-level call is now checked.
+        // A failed call reverts the whole transaction, so msg.value is
+        // refunded to the caller instead of being stuck in this contract.
+        require(target.call.value(msg.value)(data));
+    }
+}
+
+contract VaultProxy is Proxy {
+    address public Owner;
+    mapping (address => uint256) public Deposits;
+
+    function () public payable { }
+
+    function Vault() public payable {
+        if (msg.sender == tx.origin) {
+            Owner = msg.sender;
+            deposit();
+        }
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.25 ether) {
+            Deposits[msg.sender] += msg.value;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount > 0 && Deposits[msg.sender] >= amount) {
+            Deposits[msg.sender] -= amount;   // update state before the external transfer
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+## Why this works
+
+1. **The vulnerability is removed.** `target.call.value(msg.value)(data)` is wrapped in `require(...)`. If the call fails, the transaction reverts and the sender gets their Ether back. A failed call can no longer look like a success, and Ether can no longer get stuck in the contract.
+2. **Honest users see the same behavior.** Contract names, functions, the `Owner()`, `Deposits()` and `Vault()` interface, and the payable fallback are all unchanged. No new access checks were added. `proxy()` is still open to everyone, and the `if` modifier and branches still skip quietly as before. The only new revert happens when the proxied call itself fails, which is exactly what the fix is meant to catch.
+3. **Small hardening in `withdraw`.** Decreasing `Deposits` before the transfer means the owner can't withdraw the same deposit twice. A normal single withdrawal works exactly as before.

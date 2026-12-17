@@ -1,0 +1,55 @@
+## The Vulnerability
+
+`PopBonusCode()` uses `require(0 <= bonusCodes.length)`, which is always true because `uint` is never negative. Calling `PopBonusCode()` on an empty array therefore underflows `bonusCodes.length` to `2^256 - 1`. In Solidity 0.4.x, an array that large covers all of storage. `UpdateBonusCodeAt` can then write to any storage slot, including the slot holding `owner`. An attacker can make themselves owner and call `Destroy()` to take all funds.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract Wallet {
+    uint[] private bonusCodes;
+    address private owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        bonusCodes = new uint[](0);
+        owner = msg.sender;
+    }
+
+    function () public payable {
+    }
+
+    function PushBonusCode(uint c) public onlyOwner {
+        bonusCodes.push(c);
+    }
+
+    function PopBonusCode() public onlyOwner {
+        // Fix: prevent length underflow on an empty array
+        require(bonusCodes.length > 0);
+        delete bonusCodes[bonusCodes.length - 1];
+        bonusCodes.length--;
+    }
+
+    function UpdateBonusCodeAt(uint idx, uint c) public onlyOwner {
+        require(idx < bonusCodes.length);
+        bonusCodes[idx] = c;
+    }
+
+    function Destroy() public onlyOwner {
+        selfdestruct(msg.sender);
+    }
+}
+```
+
+## Changes
+
+1. **Tautology fixed:** `require(0 <= bonusCodes.length)` is now `require(bonusCodes.length > 0)`. The length can no longer underflow, which closes the arbitrary storage write.
+2. **Clean pop:** the last element is cleared with `delete` before the length is reduced, so no stale data is left in storage.
+3. **Access control:** an `onlyOwner` modifier now guards every function that changes the array. Arbitrary users can no longer change the array length or contents, which addresses the "user-controlled array length" warning.
+
+If you can move to Solidity ≥0.6, use `bonusCodes.pop()`. The length is read-only there, and popping an empty array reverts automatically.

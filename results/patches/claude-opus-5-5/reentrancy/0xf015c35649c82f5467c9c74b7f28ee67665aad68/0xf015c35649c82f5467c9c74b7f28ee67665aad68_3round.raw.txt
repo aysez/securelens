@@ -1,0 +1,152 @@
+## Vulnerabilities
+
+1. **Reentrancy in `Collect`**: Ether is sent with `msg.sender.call.value(_am)()`, which forwards all remaining gas, and only afterwards is `acc.balance` decreased. A malicious contract can re-enter `Collect` from its fallback function and drain the bank before its balance is ever reduced.
+2. **Unrestricted `Log.AddMessage`**: Anyone can call it, so anyone can grow the `History` array without limit and fill the log with fake entries.
+
+## Fixes applied
+
+- **Checks-Effects-Interactions**: the balance is deducted before any Ether is sent.
+- **`transfer` instead of `call.value()`**: `transfer` forwards only a 2300-gas stipend and reverts on failure. A revert also rolls back the balance deduction, so a failed send can't lose funds.
+- **Reentrancy mutex** (`nonReentrant`) on state-changing functions, as defense in depth against cross-function reentrancy through `Put`/`Collect`.
+- **`Collect` is no longer `payable`**, so Ether can't be accidentally locked by sending it with a withdrawal.
+- **Access control on `Log.AddMessage`**: only the bank contract that the log owner authorizes can write to the log.
+- **Overflow check** on deposits.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract MY_BANK
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address log) public {
+        require(log != address(0));
+        LogFile = Log(log);
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        _put(_unlockTime);
+    }
+
+    function _put(uint _unlockTime)
+    internal
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance + msg.value >= acc.balance); // overflow check
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        // Checks
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+
+        // Interaction: limited gas, reverts (and restores state) on failure
+        msg.sender.transfer(_am);
+    }
+
+    function()
+    public
+    payable
+    nonReentrant
+    {
+        _put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public bank;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyBank() {
+        require(msg.sender == bank);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Authorize the bank contract once it has been deployed
+    function setBank(address _bank) public onlyOwner {
+        require(_bank != address(0));
+        require(bank == address(0)); // can only be set once
+        bank = _bank;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyBank
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Deployment order
+
+1. Deploy `Log`.
+2. Deploy `MY_BANK`, passing the `Log` address to its constructor.
+3. Call `Log.setBank(<MY_BANK address>)` from the account that deployed `Log`.
+
+Until step 3 is done, every `Put` and `Collect` call will revert, because the log will reject writes from the bank.

@@ -1,0 +1,57 @@
+### Review of the Current Patched Version
+
+The current patched version correctly addresses the vulnerability while preserving normal behavior and the public interface:
+
+1. **Stale `blockhash` exploit fixed**: Checking `block.number - targetBlock <= 256` and `answer != bytes32(0)` prevents an attacker from guessing `bytes32(0)` and waiting more than 256 blocks for `blockhash()` to return `0x0`.
+2. **Uninitialized `settle()` exploit fixed**: `require(targetBlock != 0)` prevents anyone from calling `settle()` without first calling `lockInGuess()` (which in the original contract would also match `0x0 == 0x0` after block 256).
+3. **Honest users preserved**:
+   - Honest users who settle within 256 blocks of `targetBlock` behave identically to the original contract.
+   - Clearing state with `delete guesses[msg.sender]` before `transfer` follows Checks-Effects-Interactions and ensures a user whose guess expires after 256 blocks can still reset their state and play again rather than being permanently locked out.
+4. **Public interface unchanged**: The contract name, `constructor`, `lockInGuess(bytes32)`, and `settle()` signatures remain identical. (Below, the internal struct name `guess` is also kept as in the original for a minimal diff.)
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract PredictTheBlockHashChallenge {
+
+    struct guess {
+        uint block;
+        bytes32 guess;
+    }
+
+    mapping(address => guess) guesses;
+
+    constructor() public payable {
+        require(msg.value == 1 ether);
+    }
+
+    function lockInGuess(bytes32 hash) public payable {
+        require(guesses[msg.sender].block == 0);
+        require(msg.value == 1 ether);
+
+        guesses[msg.sender].guess = hash;
+        guesses[msg.sender].block = block.number + 1;
+    }
+
+    function settle() public {
+        uint targetBlock = guesses[msg.sender].block;
+        bytes32 userGuess = guesses[msg.sender].guess;
+
+        require(targetBlock != 0);
+        require(block.number > targetBlock);
+
+        // Clear state before external interaction (Checks-Effects-Interactions)
+        delete guesses[msg.sender];
+
+        // blockhash() only returns valid hashes for the 256 most recent blocks
+        if (block.number - targetBlock <= 256) {
+            bytes32 answer = blockhash(targetBlock);
+            if (answer != bytes32(0) && userGuess == answer) {
+                msg.sender.transfer(2 ether);
+            }
+        }
+    }
+}
+```

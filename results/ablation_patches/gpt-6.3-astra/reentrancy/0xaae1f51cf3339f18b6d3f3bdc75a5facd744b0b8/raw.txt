@@ -1,0 +1,112 @@
+The current patch introduces unnecessary restrictions and changes the original public interface. The corrected contract preserves the original ABI and behaviour while fixing reentrancy using the **Checks-Effects-Interactions** pattern. If the Ether transfer fails, the deducted balance is restored.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract DEP_BANK
+{
+    mapping(address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    function SetMinSum(uint _val)
+        public
+    {
+        if (intitalized) throw;
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+    {
+        if (intitalized) throw;
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+        public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+        public
+        payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        payable
+    {
+        // Checks
+        if (balances[msg.sender] >= MinSum &&
+            balances[msg.sender] >= _am)
+        {
+            // Effects: update the balance before the external call.
+            balances[msg.sender] -= _am;
+
+            // Interactions
+            if (msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                balances[msg.sender] += _am;
+            }
+        }
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+### Why this fix works
+
+- **Reentrancy protection:** The balance is deducted before transferring Ether, so subsequent calls observe the updated balance and cannot withdraw the same funds twice.
+- **Transfer failure recovery:** A failed transfer restores the original balance without introducing a revert.
+- **Interface compatibility:** Both original contract names, constructor signatures, public functions, payable declarations, and automatically generated getters are preserved.
+- **Behavioural compatibility:** No ownership restrictions, initialization requirements, minimum transaction amounts, or additional modifiers are introduced.
+- **Logging compatibility:** The original `History` storage and `AddMessage` functionality are retained.
+
+The only functional change is the ordering of the balance deduction and its restoration upon transfer failure.
+
+The contract has been reviewed statically. No compilation or tests were run, as requested.

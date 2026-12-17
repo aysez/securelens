@@ -1,0 +1,85 @@
+### Review of the Current Patched Version
+
+1. **Regression in `Log` (breaks normal usage and changes the public interface):** Adding `address public owner` and an `onlyOwner` modifier to `Log.AddMessage` breaks the contract if the owner replaces the logger via `setLog(address _lib)` with an externally deployed `Log` instance (since `Log.owner` would be the deployer rather than `PrivateDeposit`, causing all subsequent `Deposit` and `CashOut` calls to revert). It also breaks direct calls to `Log.AddMessage` and alters `Log`'s public interface.
+2. **Checks-Effects-Interactions ordering in `CashOut`:** Moving `balances[msg.sender] -= _am` before `msg.sender.call.value(_am)()` stops the reentrancy exploit, and moving `TransferLog.AddMessage(...)` before the external call as well ensures all state updates complete before transferring control (and all of them revert together if `require(msg.sender.call.value(_am)())` fails).
+3. **`onlyOwner` in `PrivateDeposit`:** Switching `tx.origin == owner` to `msg.sender == owner` is good—it removes the `tx.origin` authorization flaw while keeping normal owner calls working.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateDeposit
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+    address public owner;
+
+    Log TransferLog;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function PrivateDeposit() public
+    {
+        owner = msg.sender;
+        TransferLog = new Log();
+    }
+
+    function setLog(address _lib) public onlyOwner
+    {
+        TransferLog = Log(_lib);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value >= MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am) public
+    {
+        if(_am <= balances[msg.sender])
+        {
+            balances[msg.sender] -= _am;
+            TransferLog.AddMessage(msg.sender, _am, "CashOut");
+            require(msg.sender.call.value(_am)());
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

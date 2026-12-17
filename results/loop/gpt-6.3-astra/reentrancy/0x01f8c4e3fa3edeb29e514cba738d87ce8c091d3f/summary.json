@@ -1,0 +1,27 @@
+{
+  "contract": "0x01f8c4e3fa3edeb29e514cba738d87ce8c091d3f",
+  "model": "gpt-6.3-astra",
+  "llm_calls": 3,
+  "test_tries": 2,
+  "iterations": 1,
+  "refusals": 0,
+  "tests_valid": true,
+  "history": [
+    {
+      "iter": 0,
+      "status": "ran",
+      "func_ok": false,
+      "exploit_ok": false,
+      "llm_pass": false
+    },
+    {
+      "iter": 1,
+      "status": "ran",
+      "func_ok": true,
+      "exploit_ok": false,
+      "llm_pass": true
+    }
+  ],
+  "llm_pass_final": true,
+  "seconds": 48.9
+}

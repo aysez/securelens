@@ -1,0 +1,38 @@
+The vulnerability is fixed using the **Checks-Effects-Interactions (CEI)** pattern. Both the balance and withdrawal timestamp are updated before transferring Ether, preventing reentrant withdrawals.
+
+```solidity
+pragma solidity ^0.4.10;
+
+contract EtherStore {
+
+    uint256 public withdrawalLimit = 1 ether;
+    mapping(address => uint256) public lastWithdrawTime;
+    mapping(address => uint256) public balances;
+
+    function depositFunds() public payable {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdrawFunds(uint256 _weiToWithdraw) public {
+        // Checks
+        require(balances[msg.sender] >= _weiToWithdraw);
+        require(_weiToWithdraw <= withdrawalLimit);
+        require(now >= lastWithdrawTime[msg.sender] + 1 weeks);
+
+        // Effects
+        balances[msg.sender] -= _weiToWithdraw;
+        lastWithdrawTime[msg.sender] = now;
+
+        // Interaction
+        require(msg.sender.call.value(_weiToWithdraw)());
+    }
+}
+```
+
+**Why this fixes the vulnerability**
+
+- The balance is deducted before the external call.
+- The withdrawal timestamp is updated before the external call, blocking recursive withdrawals.
+- If the Ether transfer fails, `require` reverts the transaction and restores the previous state.
+
+The original Solidity version, public interface, withdrawal limit, and cooldown are preserved.

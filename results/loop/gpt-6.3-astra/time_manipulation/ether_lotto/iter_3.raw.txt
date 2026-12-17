@@ -1,0 +1,99 @@
+The supplied “exploit” test only verifies that incorrect ticket amounts revert. That test should **pass** on a secure contract. Making it fail would introduce a payment-validation vulnerability.
+
+The following contract removes timestamp-based winner selection while preserving the public interface and ticket price.
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract EtherLotto {
+    uint constant TICKET_AMOUNT = 10;
+    uint constant FEE_AMOUNT = 1;
+
+    address public bank;
+    uint public pot;
+
+    struct Ticket {
+        address player;
+        uint drawBlock;
+    }
+
+    mapping(uint => Ticket) private tickets;
+    uint private firstTicket;
+    uint private nextTicket;
+
+    function EtherLotto() public {
+        bank = msg.sender;
+    }
+
+    function play() public payable {
+        require(msg.value == TICKET_AMOUNT);
+
+        settleTicket();
+
+        tickets[nextTicket] = Ticket({
+            player: msg.sender,
+            drawBlock: block.number + 1
+        });
+
+        nextTicket++;
+        pot += msg.value;
+    }
+
+    function settleTicket() private {
+        if (firstTicket >= nextTicket) {
+            return;
+        }
+
+        Ticket storage ticket = tickets[firstTicket];
+
+        if (block.number <= ticket.drawBlock) {
+            return;
+        }
+
+        bytes32 drawHash = block.blockhash(ticket.drawBlock);
+
+        // Reschedule expired draws.
+        if (drawHash == bytes32(0)) {
+            ticket.drawBlock = block.number + 1;
+            return;
+        }
+
+        address participant = ticket.player;
+        uint ticketId = firstTicket;
+
+        uint random = uint(keccak256(
+            drawHash,
+            participant,
+            ticketId,
+            address(this)
+        )) % 2;
+
+        delete tickets[ticketId];
+        firstTicket++;
+
+        if (random == 0) {
+            uint reserved = (nextTicket - firstTicket)
+                * TICKET_AMOUNT;
+
+            uint prize = pot - reserved - FEE_AMOUNT;
+
+            pot = reserved;
+
+            bank.transfer(FEE_AMOUNT);
+            participant.transfer(prize);
+        }
+    }
+}
+```
+
+**Expected test results**
+
+| Test | Expected result |
+|---|---|
+| Functional check | PASS |
+| Rejects incorrect ticket amounts | PASS |
+| Timestamp-based winner selection | Removed |
+
+**Important limitation:** The existing patch already removes direct timestamp dependence. This revision retains its deferred-draw approach, which still has limitations involving block-producer influence and settlement availability. Fully manipulation-resistant randomness would require additional infrastructure, such as a verifiable randomness provider.
+
+The supplied tests contain no timestamp-manipulation exploit, so they cannot establish whether that vulnerability has been fixed. Making the supplied second test fail is incompatible with preserving correct ticket-price validation.

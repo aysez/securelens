@@ -1,0 +1,86 @@
+# Fixed contract: `airdrop` with checked `transferFrom` calls
+
+## Review of the current patch
+
+Wrapping the call in `require(...)` removes the textbook "unchecked low-level call" issue. However, the low-level call's boolean only says whether the call **reverted**. Two failure modes still pass silently:
+
+1. **Tokens that return `false` instead of reverting.** Many ERC-20 tokens signal a failed `transferFrom` by returning `false`. The call still succeeds at the EVM level, so `require(caddress.call(...))` passes. The airdrop then reports `true` even though nothing was transferred.
+2. **`caddress` with no code.** A call to an EOA or an empty address always succeeds. The function reports a successful airdrop while nothing happened.
+
+## Fix
+
+The corrected version below handles both cases:
+
+- It checks that `caddress` actually contains code.
+- It performs the call and inspects the return data:
+  - **No return data** (non-standard tokens such as USDT): the call's success flag decides.
+  - **32 or more bytes returned**: the call must succeed **and** the first word, decoded as a bool, must be `true`.
+  - **Anything else**: treated as failure.
+- Any failure reverts the whole batch, so the airdrop is atomic.
+
+The public interface is unchanged: same contract name, same function signature, same return value. Honest users calling with a real ERC-20 token and a valid allowance see exactly the same behaviour as before.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract airdrop {
+
+    function transfer(address from, address caddress, address[] _tos, uint v) public returns (bool) {
+        require(_tos.length > 0);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        for (uint i = 0; i < _tos.length; i++) {
+            // Check both that the call did not revert AND that the token
+            // reported success (handles tokens that return false on failure
+            // as well as tokens that return nothing).
+            require(_safeTransferFrom(caddress, id, from, _tos[i], v));
+        }
+        return true;
+    }
+
+    function _safeTransferFrom(
+        address token,
+        bytes4 selector,
+        address from,
+        address to,
+        uint256 value
+    ) internal returns (bool) {
+        // A call to an address without code always "succeeds"; treat as failure.
+        uint256 size;
+        assembly { size := extcodesize(token) }
+        if (size == 0) {
+            return false;
+        }
+
+        bytes memory data = abi.encodeWithSelector(selector, from, to, value);
+        bool result;
+
+        assembly {
+            let success := call(gas, token, 0, add(data, 0x20), mload(data), 0, 0)
+            let rsize := returndatasize
+
+            switch rsize
+            case 0 {
+                // Non-standard token that returns nothing: rely on revert semantics.
+                result := success
+            }
+            default {
+                switch lt(rsize, 0x20)
+                case 1 {
+                    // Malformed return data.
+                    result := 0
+                }
+                default {
+                    // Standard ERC-20: decode the returned bool.
+                    let ptr := mload(0x40)
+                    returndatacopy(ptr, 0, 0x20)
+                    result := and(success, iszero(iszero(mload(ptr))))
+                }
+            }
+        }
+
+        return result;
+    }
+}
+```
+
+**Note:** `transfer` still lets any caller pick an arbitrary `from` address. That is the contract's original design (an operator-style airdrop helper) and is outside the scope of the labelled `UNCHECKED_LL_CALLS` vulnerability, so I did not change it. Restricting it to `from == msg.sender` would change behaviour for existing users.

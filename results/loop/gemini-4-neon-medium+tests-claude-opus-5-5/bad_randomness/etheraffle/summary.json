@@ -1,0 +1,12 @@
+{
+  "contract": "etheraffle",
+  "model": "gemini-4-neon-medium",
+  "tests_from": "claude-opus-5-5",
+  "llm_calls": 0,
+  "test_tries": 0,
+  "iterations": 0,
+  "tests_valid": false,
+  "history": [],
+  "llm_pass_final": false,
+  "seconds": 0.0
+}

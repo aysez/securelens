@@ -1,0 +1,55 @@
+**Vulnerability:** Integer underflow (SWC-101). In Solidity 0.4.x arithmetic is unchecked. After the first call sets `initialized`, any later call with `input > count` makes `count -= input` wrap around to a huge value near `2^256 - 1`.
+
+**Fix:** Check the subtraction before doing it, so the call reverts when `input > count`. You can do this with a `require` guard or with SafeMath.
+
+### Fixed contract (with `require` guard)
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxOneFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            initialized = 1;
+            return;
+        }
+
+        require(input <= count);   // prevent underflow
+        count -= input;
+    }
+}
+```
+
+### Alternative (using SafeMath)
+
+```solidity
+pragma solidity ^0.4.23;
+
+library SafeMath {
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b <= a);
+        return a - b;
+    }
+}
+
+contract IntegerOverflowMultiTxOneFuncFeasible {
+    using SafeMath for uint256;
+
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            initialized = 1;
+            return;
+        }
+
+        count = count.sub(input);  // reverts on underflow
+    }
+}
+```
+
+Either version makes the transaction revert instead of letting `count` wrap around. Compiling with Solidity ≥0.8.0 would also prevent this, because overflow and underflow checks are built in from that version on.

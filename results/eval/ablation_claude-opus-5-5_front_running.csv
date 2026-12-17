@@ -1,0 +1,24 @@
+contract,patch,status,seconds,detail
+ERC20,ERC20_1round.sol,functional_fail,2.8,[]
+eth_tx_order_dependence_minimal,eth_tx_order_dependence_minimal_1round.sol,compile_fail,0.8,"et/front_running/eth_tx_order_dependence_minimal.sol:38:1: ParserError: Expected pragma, import directive or contract/interface/library definition.
+```
+^
+
+contracts/dataset/front_running/ERC20.sol:86:3: Warning: No visibility specified. Defaulting to ""public"". 
+  constructor(uint totalSupply){
+  ^ (Relevant source part starts here and spans across multiple lines).
+
+Error HH600: Compilation failed
+HardhatError: HH600: Compilation failed
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:499:15)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at OverriddenTaskDefinition._action (/deps/node_modules/@typechain/hardhat/src/index.ts:28:30)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1424:63)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1504:7)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+"
+odds_and_evens,odds_and_evens_1round.sol,functional_fail,1.5,"[{""title"": ""front running vulnerability"", ""file"": ""front_running/odds_and_evens_test.js"", ""contractFile"": ""front_running/odds_and_evens.sol"", ""state"": ""failed"", ""error"": ""transaction execution reverted (action=\""sendTransaction\"", data=null, reason=null, invocation=null, revert=null, transaction={ \""data\"": \""\"", \""from\"": \""0x70997970C51812dc3A010C7d01b50e0d17dc79C8\"", \""to\"": \""0x5FbDB2315678afecb367f032d93F642f64180aa3\"" }, receipt={ \""_type\"": \""TransactionReceipt\"", \""blobGasPrice\"": null, \""blobGasUsed\"": null, \""blockHash\"": \""0x1ae9724621899f5b3f69cf376cd3086dbaad73922a7d1fad4725a3b2ae8a2b89\"", \""blockNumber\"": 3, \""contractAddress\"": null, \""cumulativeGasUsed\"": \""23610\"", \""from\"": \""0x70997970C51812dc3A010C7d01b50e0d17dc79C8\"", \""gasPrice\"": \""767532034\"", \""gasUsed\"": \""23610\"", \""hash\"": \""0x355ea5fae50400e466b4b3e12eb722195388b6ecc3310db28e6eacdd365faa4f\"", \""index\"": 0, \""logs\"": [  ], \""logsBloom\"": \""0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"", \""root\"": null, \""status\"": 0, \""to\"": \""0x5FbDB231"

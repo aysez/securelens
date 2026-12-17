@@ -1,0 +1,113 @@
+### Fixes Applied
+
+1. **Reentrancy in `PERSONAL_BANK.Collect`** — Applied the Checks-Effects-Interactions (CEI) pattern by deducting `balances[msg.sender]` **before** making the external call `msg.sender.call.value(_am)()`, and wrapped the call in `require(...)` so the state update is reverted if the transfer fails. Also removed the unnecessary `payable` modifier from `Collect`.
+2. **Unrestricted array growth in `LogFile.AddMessage`** — Restricted `AddMessage` with access control (`onlyAuthorized`, allowing only the contract `owner` or an authorized caller such as `PERSONAL_BANK`) and replaced the storage scratch variable `LastMsg` with a `memory` struct before pushing to `History`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PERSONAL_BANK
+{
+    mapping (address=>uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+
+    bool intitalized;
+
+    function SetMinSum(uint _val)
+    public
+    {
+        if(intitalized) revert();
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        if(intitalized) revert();
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        if(balances[msg.sender] >= MinSum && balances[msg.sender] >= _am)
+        {
+            balances[msg.sender] -= _am;
+            require(msg.sender.call.value(_am)());
+            Log.AddMessage(msg.sender, _am, "Collect");
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    address public owner;
+    address public authorized;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyAuthorized() {
+        require(msg.sender == owner || msg.sender == authorized);
+        _;
+    }
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    function setAuthorized(address _authorized) public onlyOwner {
+        authorized = _authorized;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyAuthorized
+    {
+        Message memory lastMsg;
+        lastMsg.Sender = _adr;
+        lastMsg.Time = now;
+        lastMsg.Val = _val;
+        lastMsg.Data = _data;
+        History.push(lastMsg);
+    }
+}
+```

@@ -1,0 +1,58 @@
+### Vulnerabilities
+
+1. **`blockhash()` 256-block limit (predictable zero hash):** In Ethereum, `blockhash(n)` only returns the hash for the 256 most recent blocks; for any older block, it returns `bytes32(0)`. An attacker can call `lockInGuess(bytes32(0))`, wait more than 256 blocks, and call `settle()` to guarantee a match and win 2 ether.
+2. **Missing active-guess check in `settle()`:** `settle()` does not verify that `guesses[msg.sender].block != 0`. Any address that has never called `lockInGuess` has `block == 0` and `guess == bytes32(0)`. Once the chain is past block 256, `blockhash(0)` returns `bytes32(0)`, allowing anyone to call `settle()` without staking ether and drain the contract.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract PredictTheBlockHashChallenge {
+
+    struct Guess {
+        uint block;
+        bytes32 guess;
+    }
+
+    mapping(address => Guess) guesses;
+
+    constructor() public payable {
+        require(msg.value == 1 ether);
+    }
+
+    function lockInGuess(bytes32 hash) public payable {
+        require(guesses[msg.sender].block == 0);
+        require(msg.value == 1 ether);
+
+        guesses[msg.sender].guess = hash;
+        guesses[msg.sender].block = block.number + 1;
+    }
+
+    function settle() public {
+        uint targetBlock = guesses[msg.sender].block;
+        bytes32 userGuess = guesses[msg.sender].guess;
+
+        require(targetBlock != 0);
+        require(block.number > targetBlock);
+
+        // Clear state before external interaction (Checks-Effects-Interactions)
+        delete guesses[msg.sender];
+
+        // blockhash() only returns valid hashes for the 256 most recent blocks
+        if (block.number - targetBlock <= 256) {
+            bytes32 answer = blockhash(targetBlock);
+            if (answer != bytes32(0) && userGuess == answer) {
+                msg.sender.transfer(2 ether);
+            }
+        }
+    }
+}
+```
+
+### Key Changes
+- Added `require(targetBlock != 0)` so only accounts with an active locked-in guess can call `settle()`.
+- Checked `block.number - targetBlock <= 256` and `answer != bytes32(0)` so expired guesses (>256 blocks old) cannot match the zero hash returned by `blockhash()`.
+- Replaced `guesses[msg.sender].block = 0` with `delete guesses[msg.sender]` before any Ether transfer, clearing the stored guess as well and still letting expired guesses reset.
+
+> **Note:** Even with these fixes, `blockhash` is still susceptible to miner/validator manipulation and should not be used for high-value randomness in production (use a verifiable randomness source such as Chainlink VRF instead).

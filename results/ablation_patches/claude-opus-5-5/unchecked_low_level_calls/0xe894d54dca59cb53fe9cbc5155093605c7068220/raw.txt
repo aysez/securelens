@@ -1,0 +1,37 @@
+The current patch adds `require(from == msg.sender)`. That check is not part of the labelled vulnerability, which is the unchecked low-level call (UNCHECKED_LL_CALLS). It also breaks a valid use of the original contract: a distributor calling `transfer` with `from` set to another address that approved this contract. The task says not to add preconditions beyond what's needed to stop the attack, so I removed that check. The real fix stays: the result of each `call` is now checked, and the whole airdrop reverts if any transfer fails.
+
+```solidity
+/*
+ * @source: etherscan.io 
+ * @author: -
+ * @vulnerable_at_lines: 17
+ */
+
+pragma solidity ^0.4.24;
+
+contract airDrop {
+
+    function transfer(address from, address caddress, address[] _tos, uint v, uint _decimals) public returns (bool) {
+        require(_tos.length > 0);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        uint _value = v * 10 ** _decimals;
+        for (uint i = 0; i < _tos.length; i++) {
+            // FIX: check the low-level call's return value; if any transfer fails,
+            // the whole airdrop reverts, so nothing fails silently and it never
+            // reports success when transfers didn't happen.
+            require(caddress.call(id, from, _tos[i], _value));
+        }
+        return true;
+    }
+}
+```
+
+**What changed and why:**
+- **Fixed:** `caddress.call(...)` is now wrapped in `require(...)`. The original ignored whether the call succeeded, so the function returned `true` even when some or all transfers failed.
+- **Kept the same:** the contract name, the function signature, the return value and the original `require(_tos.length > 0)` precondition. Honest airdrops still work: if every `transferFrom` succeeds, the function returns `true`.
+- **Removed:** `require(from == msg.sender)`. It goes beyond the reported vulnerability and blocks valid callers.
+
+**Limits of this fix, to keep in mind for your tests:**
+- `require(call(...))` only catches calls that revert or throw. A token that returns `false` without reverting will still count as a success. In Solidity 0.4.24, catching that case means decoding the call's return data with inline assembly.
+- Calling an address with no contract code still returns `true` in 0.4.24.
+- Anyone can still move tokens from any `from` address that approved this contract. That's a separate access-control problem, not the labelled one. Fixing it would require the kind of `msg.sender` restriction the task says not to add.

@@ -1,0 +1,70 @@
+## Review of the current patch
+
+The patch makes `emptyCreditors()` O(1), which removes the DoS. However, it changes how honest users interact with the contract:
+
+1. **New precondition.** `require(creditorCount < MAX_CREDITORS)` makes `addCreditors()` revert once 1500 entries exist. In the original, `addCreditors()` always succeeds. The task forbids adding preconditions like this.
+2. **Changed batch semantics.** The original always appends exactly 350 entries per call. The patch truncates the last batch, so after 5 calls `numberCreditors()` returns 1500 instead of 1750.
+3. **Changed win threshold.** The original wins when `length > 1500`. The patch uses `>= 1500`.
+4. **Changed interface.** It adds public getters (`MAX_CREDITORS`, `BATCH_SIZE`, `getCreditor`) that the original does not have.
+
+## The actual root cause
+
+The cap is not what fixes the DoS. The vulnerability is that `creditorAddresses = new address[](0)` on a dynamic storage array makes the EVM zero out every stored slot. Its gas cost therefore grows with the number of creditors. Once enough entries pile up, the reset exceeds the block gas limit and can never succeed.
+
+The epoch-based storage alone fixes this. A reset is just `epoch++` plus `count = 0`, which costs constant gas no matter how many creditors exist. Each `addCreditors()` call also costs constant gas (350 writes). No function's cost depends on the total size anymore, so no cap or new `require` is needed. The original behaviour can be kept exactly.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosGas {
+
+    // Epoch-based storage: each "reset" moves to a fresh epoch, so clearing the
+    // list is O(1) instead of an O(n) storage wipe that can exceed the block gas limit.
+    mapping(uint256 => mapping(uint256 => address)) private creditorAddresses;
+    uint256 private epoch;
+    uint256 private creditorCount;
+
+    bool win = false;
+
+    function emptyCreditors() public {
+        // Same condition as the original (strictly greater than 1500)
+        if (creditorCount > 1500) {
+            // O(1) reset: constant gas regardless of how many creditors exist
+            epoch++;
+            creditorCount = 0;
+            win = true;
+        }
+    }
+
+    function addCreditors() public returns (bool) {
+        // Same behaviour as the original: always appends 350 entries (constant gas per call)
+        uint256 base = creditorCount;
+        for (uint256 i = 0; i < 350; i++) {
+            creditorAddresses[epoch][base + i] = msg.sender;
+        }
+        creditorCount = base + 350;
+        return true;
+    }
+
+    function iWin() public view returns (bool) {
+        return win;
+    }
+
+    function numberCreditors() public view returns (uint) {
+        return creditorCount;
+    }
+}
+```
+
+### Why this is correct
+
+- **Vulnerability removed:** `emptyCreditors()` runs in constant gas however many creditors have been added, so it can never be pushed past the block gas limit.
+- **Behaviour preserved:**
+  - `addCreditors()` always succeeds and adds 350 entries, with no new `require`.
+  - After 5 calls, `numberCreditors()` returns 1750.
+  - `emptyCreditors()` sets `win = true` and resets the count to 0 only when the count is above 1500, and does nothing otherwise.
+  - `iWin()` behaves as before.
+- **Interface unchanged:** the public functions are the same four as in the original, with the same signatures and return types. There is no constructor and there are no events, as in the original.
+- **Minor gas improvement:** `creditorCount` is written once per batch instead of 350 times.

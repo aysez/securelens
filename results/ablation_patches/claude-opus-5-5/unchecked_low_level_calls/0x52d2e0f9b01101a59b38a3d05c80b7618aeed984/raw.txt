@@ -1,0 +1,48 @@
+The current patch goes beyond what the vulnerability requires, and some of its changes break normal use:
+
+- **`onlyOwner` on all three functions.** The original let anyone trigger `withdrawTokens` and `withdrawEther`. That is harmless because funds always go to `owner`. The modifier locks out honest callers, which the task forbids.
+- **`require(addr != address(0))` and `require(tokenContract != address(0))`.** These are new preconditions that have nothing to do with the flagged bug.
+- **`require(tc.transfer(...))`.** Under 0.4.19 there is no return-data-size check. Tokens that don't return a `bool` (e.g. old USDT-style tokens) could then make `withdrawTokens` misbehave or revert where it previously worked.
+- **Interface changes.** Making `owner` public adds a getter, and the payable fallback changes whether the contract accepts plain Ether transfers.
+
+The flagged vulnerability (line 27, UNCHECKED_LL_CALLS) is only that the low-level `addr.call.value(0 wei)()` ignores its return value. The minimal fix is to check that result, so a failed call reverts instead of being silently swallowed. Everything else stays as in the original.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Token {
+    function transfer(address _to, uint _value) returns (bool success);
+    function balanceOf(address _owner) constant returns (uint balance);
+}
+
+contract EtherGet {
+    address owner;
+
+    function EtherGet() {
+        owner = msg.sender;
+    }
+
+    function withdrawTokens(address tokenContract) public {
+        Token tc = Token(tokenContract);
+        tc.transfer(owner, tc.balanceOf(this));
+    }
+
+    function withdrawEther() public {
+        owner.transfer(this.balance);
+    }
+
+    function getTokens(uint num, address addr) public {
+        for (uint i = 0; i < num; i++) {
+            // Fixed: the low-level call's return value is checked;
+            // a failing call now reverts instead of failing silently.
+            require(addr.call.value(0 wei)());
+        }
+    }
+}
+```
+
+**What this fixes and preserves:**
+- `getTokens` now checks the low-level call result. A failing call reverts the transaction instead of being ignored, which removes the UNCHECKED_LL_CALLS issue.
+- Honest callers see the same behaviour as before when calls succeed.
+- The public interface is unchanged: same contracts, constructor, functions and visibility, no new getters or fallback.
+- No access-control or zero-address preconditions were added.

@@ -1,0 +1,20 @@
+The current patched version is already correct:
+
+- **Vulnerability fixed:** `require(map[k] >= v);` prevents `uint256` underflow on `map[k] -= v` by reverting whenever `v > map[k]`.
+- **Normal behavior preserved:** Any non-underflowing call (`map[k] >= v`, e.g., `v == 0`) executes identically to the original contract, and no unnecessary preconditions are added.
+- **Compatibility & interface:** The public interface (`IntegerOverflowMappingSym1` and `init(uint256 k, uint256 v) public`) is unchanged, and `require` is supported across `pragma solidity ^0.4.11`.
+
+Here is the full fixed contract:
+
+```solidity
+pragma solidity ^0.4.11;
+
+contract IntegerOverflowMappingSym1 {
+    mapping(uint256 => uint256) map;
+
+    function init(uint256 k, uint256 v) public {
+        require(map[k] >= v);
+        map[k] -= v;
+    }
+}
+```

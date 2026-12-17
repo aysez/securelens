@@ -1,0 +1,168 @@
+The fixed contract uses the **Checks-Effects-Interactions pattern**, a **reentrancy guard**, and **event-based logging** to address both reported vulnerabilities. It also restricts initialization to the contract owner.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PRIVATE_ETH_CELL
+{
+    mapping(address => uint256) public balances;
+
+    uint public MinSum;
+    LogFile public Log;
+
+    address public owner;
+    bool public initialized;
+    bool private locked;
+
+    function PRIVATE_ETH_CELL() public
+    {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function SetMinSum(uint _val)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        require(_log != address(0));
+
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        require(address(Log) != address(0));
+
+        initialized = true;
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(initialized);
+        require(msg.value > 0);
+
+        // Prevent integer overflow.
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+
+        balances[msg.sender] += msg.value;
+
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        nonReentrant
+    {
+        // Checks
+        require(initialized);
+        require(_am > 0);
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        require(msg.sender.call.value(_am)());
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    address public owner;
+    address public authorizedCell;
+
+    event Message(
+        address indexed Sender,
+        string Data,
+        uint Val,
+        uint Time
+    );
+
+    function LogFile() public
+    {
+        owner = msg.sender;
+    }
+
+    function SetAuthorizedCell(address _cell) public
+    {
+        require(msg.sender == owner);
+        require(authorizedCell == address(0));
+        require(_cell != address(0));
+
+        authorizedCell = _cell;
+    }
+
+    function AddMessage(
+        address _adr,
+        uint _val,
+        string _data
+    )
+        public
+    {
+        require(msg.sender == authorizedCell);
+
+        Message(_adr, _data, _val, now);
+    }
+}
+```
+
+### Vulnerabilities fixed
+
+| Vulnerability | Fix |
+|---|---|
+| Reentrancy in `Collect()` | Deduct the balance before transferring ETH. |
+| Cross-function reentrancy | Apply a shared `nonReentrant` modifier to `Deposit()` and `Collect()`. |
+| Uncontrolled array growth | Replace `History.push()` with event-based logging. |
+| Unauthorized initialization | Restrict configuration functions using `onlyOwner`. |
+| Integer overflow | Validate balance addition before updating storage. |
+| Failed ETH transfers | Use `require()` to revert the entire transaction on failure. |
+| Unauthorized log entries | Restrict logging to the authorized contract. |
+
+### Deployment order
+
+1. Deploy `LogFile`.
+2. Deploy `PRIVATE_ETH_CELL`.
+3. Call `SetAuthorizedCell()` on `LogFile` with the deployed `PRIVATE_ETH_CELL` address.
+4. Call `SetLogFile()` on `PRIVATE_ETH_CELL` with the deployed `LogFile` address.
+5. Call `SetMinSum()` with the desired minimum balance.
+6. Call `Initialized()` to permanently lock the configuration.
+
+**Note:** Solidity `^0.4.19` is retained for compatibility. Historical messages are now accessible through blockchain event logs instead of the `History` array. The code has not been compiled or tested, as requested.

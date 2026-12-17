@@ -1,0 +1,20 @@
+contract,patch,status,seconds,detail
+ether_lotto,ether_lotto_1round.sol,compile_fail,0.5,".all (index 117)
+        at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+        at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+        at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    
+        Caused by: Error: Cannot find module '@openzeppelin/contracts/package.json' from '/work/sl/vendor/sb-heists/smartbugs-curated/0.4.x'
+            at Function.resolveSync [as sync] (/deps/node_modules/resolve/lib/sync.js:89:15)
+            at Resolver._resolveNodeModulesFileFromProjectRoot (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:457:20)
+            at Resolver._resolveLibrarySourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:311:30)
+            at Resolver.resolveSourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:103:33)
+            at Resolver.resolveImport (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:194:24)
+            at /deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:188:28
+            at async Promise.all (index 2)
+            at DependencyGraph._addDependenciesFrom (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:186:5)
+            at async Promise.all (index 117)
+            at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+"
+roulette,roulette_1round.sol,functional_fail,2.1,"[{""title"": ""exploit time manipulation vulnerability"", ""file"": ""time_manipulation/roulette_test.js"", ""contractFile"": ""time_manipulation/roulette.sol"", ""state"": ""failed"", ""error"": ""unsupported addressable value (argument=\""target\"", value={ \""value\"": 10000000000000000000 }, code=INVALID_ARGUMENT, version=6.13.0)"", ""stack"": ""TypeError: unsupported addressable value (argument=\""target\"", value={ \""value\"": 10000000000000000000 }, code=INVALID_ARGUMENT, version=6.13.0)\n    at makeError (/deps/node_modules/ethers/src.ts/utils/errors.ts:687:21)\n    at assert (/deps/node_modules/ethers/src.ts/utils/errors.ts:715:25)\n    at assertArgument (/deps/node_modules/ethers/src.ts/utils/errors.ts:727:5)\n    at resolveAddress (/deps/node_modules/ethers/src.ts/address/checks.ts:122:19)\n    at /deps/node_modules/ethers/src.ts/contract/contract.ts:172:60\n    at ParamType.#walkAsync (/deps/node_modules/ethers/src.ts/abi/fragments.ts:779:24)\n    at ParamType.walkAsync (/deps/node_modules/ethers/src.ts/abi/fragments.ts:797:24)\n    at /deps/node_modules/ethers/src.ts/contract/contract.ts:170:22\n    at Array.map (<anonymous>)\n    at resolveArgs (/deps/node_modules/ethers/src.ts/contract/contract.ts:169:37)""}]"
+timed_crowdsale,timed_crowdsale_1round.sol,functional_fail,1.3,[]

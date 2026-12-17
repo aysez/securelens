@@ -1,0 +1,32 @@
+The functional check fails because of the added `require(from == msg.sender)`. In the test, `airDrop.transfer` is sent by the default signer (`deployer`), while `from` is `user.address`. That precondition reverts the honest call. It also isn't needed to fix the reported vulnerability, which is the unchecked low-level call.
+
+The fix is to remove that line and keep the check on the call's return value. A failing `transferFrom` then reverts the whole airdrop, so the exploit test fails. A normal transfer with a working token still succeeds.
+
+```solidity
+/*
+ * @source: etherscan.io 
+ * @author: -
+ * @vulnerable_at_lines: 17
+ */
+
+pragma solidity ^0.4.24;
+ 
+contract airDrop{
+    
+    function transfer(address from,address caddress,address[] _tos,uint v, uint _decimals)public returns (bool){
+        require(_tos.length > 0);
+        bytes4 id=bytes4(keccak256("transferFrom(address,address,uint256)"));
+        uint _value = v * 10 ** _decimals;
+        for(uint i=0;i<_tos.length;i++){
+            // Check the result of the low-level call; revert the whole airdrop if any transfer fails
+            require(caddress.call(id,from,_tos[i],_value));
+        }
+        return true;
+    }
+}
+```
+
+How the two tests behave with this version:
+
+- **Functional check:** `GoodToken.transferFrom` succeeds, because `user` approved the airDrop contract. The call returns `true`, the `require` passes, and the recipient receives 100 tokens.
+- **Exploit:** `Attacker.transferFrom` reverts, so `caddress.call(...)` returns `false`. The `require` then reverts `transfer()`, so the silent "success" can no longer happen.

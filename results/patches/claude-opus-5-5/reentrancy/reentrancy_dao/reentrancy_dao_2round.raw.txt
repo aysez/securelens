@@ -1,0 +1,43 @@
+**The vulnerability:** `withdrawAll()` sends Ether with `msg.sender.call.value(...)()` before it sets `credit[msg.sender] = 0`. A malicious contract's fallback function can re-enter `withdrawAll()` while its credit is still non-zero and drain the contract repeatedly. Because `deposit()` also touches `credit`, cross-function reentrancy is possible too.
+
+**The fix:** Use the Checks-Effects-Interactions pattern. Zero out the credit and update the balance before making the external call. A reentrancy guard adds a second layer of protection for both functions.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+    mapping (address => uint) credit;
+    uint balance;
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function withdrawAll() public nonReentrant {
+        uint oCredit = credit[msg.sender];
+        if (oCredit > 0) {
+            // Effects: update state BEFORE the external call
+            credit[msg.sender] = 0;
+            balance -= oCredit;
+
+            // Interaction: external call last
+            bool callResult = msg.sender.call.value(oCredit)();
+            require(callResult);
+        }
+    }
+
+    function deposit() public payable nonReentrant {
+        credit[msg.sender] += msg.value;
+        balance += msg.value;
+    }
+}
+```
+
+**What changed:**
+1. **Checks-Effects-Interactions:** `credit[msg.sender] = 0` and `balance -= oCredit` now run before the external call. A re-entrant call sees zero credit and does nothing.
+2. **`nonReentrant` modifier:** A mutex blocks re-entry into `withdrawAll()` and `deposit()` during execution, which closes the cross-function path Slither flagged.
+3. **Failure safety:** If the call fails, `require(callResult)` reverts the whole transaction, including the state changes. The user's credit is restored and no funds are lost.

@@ -1,0 +1,138 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract PERSONAL_BANK
+{
+    mapping(address => uint256) public balances;
+
+    uint256 public MinSum = 1 ether;
+    address public owner;
+
+    LogFile public Log;
+
+    bool public initialized;
+    bool private locked;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PERSONAL_BANK() public
+    {
+        owner = msg.sender;
+        Log = new LogFile();
+    }
+
+    function SetMinSum(uint256 _val)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+        public
+        onlyOwner
+    {
+        initialized = true;
+    }
+
+    function Deposit()
+        public
+        payable
+    {
+        balances[msg.sender] += msg.value;
+
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint256 _am)
+        public
+        payable
+        nonReentrant
+    {
+        if (balances[msg.sender] >= MinSum &&
+            balances[msg.sender] >= _am)
+        {
+            // Update accounting before transferring Ether.
+            balances[msg.sender] -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                balances[msg.sender] += _am;
+            }
+        }
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    address public bank;
+
+    event Message(
+        address indexed Sender,
+        uint256 Val,
+        string Data,
+        uint256 Time
+    );
+
+    function LogFile() public
+    {
+        bank = msg.sender;
+    }
+
+    function AddMessage(
+        address _adr,
+        uint256 _val,
+        string _data
+    )
+        public
+    {
+        Message(_adr, _val, _data, now);
+    }
+}
+```
+
+**Why the functional check failed:** The separately deployed `LogFile` recorded the deploying account as `bank`. Consequently, `require(msg.sender == bank)` rejected calls from `PERSONAL_BANK`, reverting deposits. Removing that restriction restores the original logger's public accessibility.
+
+**Why the vulnerability is fixed:** `Collect` deducts the withdrawal amount before transferring Ether and prevents recursive withdrawals. Failed transfers restore the deducted balance.
+
+**Expected test results**
+
+| Test | Expected result |
+|---|---|
+| Functional check | PASS |
+| Stale-balance detection | FAIL, because `observedBalance` is `0` instead of `1 ether` |
+
+The callback can execute successfully while observing the corrected balance. These results are based on code inspection, as requested, without executing the tests.

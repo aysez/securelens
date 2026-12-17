@@ -1,0 +1,65 @@
+### Vulnerabilities Identified
+
+1. **Transaction Order Dependence / Front-Running (SWC-114):**
+   - **Owner front-running:** When a user submits a valid `claimReward` transaction, the `owner` can observe it in the mempool and front-run it by calling `setReward()` with `0` ETH, refunding the original reward to themselves and leaving the claimant with nothing.
+   - **Claimant front-running:** Because `submission` is sent in plaintext, another user can observe a valid `claimReward(submission)` transaction in the mempool and submit the same `submission` with a higher gas price to claim the reward first.
+2. **Checks-Effects-Interactions (Reentrancy risk):** Both `setReward` and `claimReward` perform external `.transfer()` calls before updating state variables (`reward` and `claimed`).
+3. **Missing Visibility Specifier:** `claimReward` lacks an explicit `public` visibility modifier.
+
+### Fixed Contract
+
+The fix locks the reward once funded (preventing the owner from reducing or withdrawing it to front-run a claim), uses a **commit–reveal** scheme bound to `msg.sender` (preventing other users from front-running a valid `submission`), enforces the **Checks-Effects-Interactions** pattern, and adds explicit function visibility:
+
+```solidity
+pragma solidity ^0.4.16;
+
+contract EthTxOrderDependenceMinimal {
+    address public owner;
+    bool public claimed;
+    uint256 public reward;
+
+    mapping(address => bytes32) public commits;
+    mapping(address => uint256) public commitBlock;
+
+    function EthTxOrderDependenceMinimal() public {
+        owner = msg.sender;
+    }
+
+    // Reward can only be funded once and cannot be reduced or withdrawn by the owner
+    function setReward() public payable {
+        require(!claimed);
+        require(msg.sender == owner);
+        require(reward == 0);
+        require(msg.value > 0);
+
+        reward = msg.value;
+    }
+
+    // Step 1: Commit to keccak256(msg.sender, submission, salt)
+    function commitSolution(bytes32 commitment) public {
+        require(!claimed);
+        require(reward > 0);
+        require(commitment != 0);
+
+        commits[msg.sender] = commitment;
+        commitBlock[msg.sender] = block.number;
+    }
+
+    // Step 2: Reveal in a subsequent block to claim the reward
+    function claimReward(uint256 submission, bytes32 salt) public {
+        require(!claimed);
+        require(reward > 0);
+        require(commits[msg.sender] != 0);
+        require(block.number > commitBlock[msg.sender]);
+        require(keccak256(msg.sender, submission, salt) == commits[msg.sender]);
+        require(submission < 10);
+
+        // Checks-Effects-Interactions: update state before transferring ETH
+        uint256 payout = reward;
+        claimed = true;
+        reward = 0;
+
+        msg.sender.transfer(payout);
+    }
+}
+```

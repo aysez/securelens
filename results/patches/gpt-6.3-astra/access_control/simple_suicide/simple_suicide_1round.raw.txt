@@ -1,0 +1,22 @@
+```solidity
+pragma solidity ^0.4.0;
+
+contract SimpleSuicide {
+    address private owner;
+
+    function SimpleSuicide() public {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function sudicideAnyone() public onlyOwner {
+        selfdestruct(owner);
+    }
+}
+```
+
+**Fix:** The constructor assigns ownership to the contract deployer. The `onlyOwner` modifier restricts `selfdestruct` to the owner, preventing unauthorized callers from destroying the contract.

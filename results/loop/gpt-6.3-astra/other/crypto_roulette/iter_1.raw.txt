@@ -1,0 +1,62 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract CryptoRoulette {
+
+    uint256 private secretNumber;
+    uint256 public lastPlayed;
+    uint256 public betPrice = 0.1 ether;
+    address public ownerAddr;
+
+    struct Game {
+        address player;
+        uint256 number;
+    }
+
+    Game[] public gamesPlayed;
+
+    function CryptoRoulette() public {
+        ownerAddr = msg.sender;
+        shuffle();
+    }
+
+    function shuffle() internal {
+        secretNumber = uint8(
+            sha3(now, block.blockhash(block.number - 1))
+        ) % 20 + 1;
+    }
+
+    function play(uint256 number) payable public {
+        require(msg.value >= betPrice && number <= 10);
+
+        // Explicit memory allocation prevents storage corruption.
+        Game memory game = Game({
+            player: msg.sender,
+            number: number
+        });
+
+        gamesPlayed.push(game);
+
+        if (number == secretNumber) {
+            msg.sender.transfer(this.balance);
+        }
+
+        shuffle();
+        lastPlayed = now;
+    }
+
+    function kill() public {
+        if (msg.sender == ownerAddr && now > lastPlayed + 1 days) {
+            suicide(msg.sender);
+        }
+    }
+
+    function() public payable { }
+}
+```
+
+The fix replaces the uninitialized storage pointer with an explicitly initialized `Game memory` instance, preventing accidental overwrites of contract storage.
+
+It preserves the original Solidity version, parameterless constructor, public interface, betting conditions, and payout behavior. No new preconditions are introduced.
+
+Both supplied tests are expected to pass, although they were not executed. The original weak randomness remains outside the scope of this targeted repair.

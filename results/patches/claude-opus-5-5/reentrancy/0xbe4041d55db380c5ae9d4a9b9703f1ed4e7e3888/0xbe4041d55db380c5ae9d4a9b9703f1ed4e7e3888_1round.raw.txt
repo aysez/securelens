@@ -1,0 +1,156 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Log() public {
+        owner = msg.sender; // the MONEY_BOX contract that deploys this log
+    }
+
+    // Only the owning contract can append to the history.
+    // Arbitrary users can no longer grow the array.
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+
+contract MONEY_BOX
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    uint public MinSum;
+
+    Log public LogFile;
+
+    bool public intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function MONEY_BOX() public {
+        owner = msg.sender;
+        LogFile = new Log(); // this contract becomes the Log's owner
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Put(uint _lockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        require(acc.balance + msg.value >= acc.balance);   // overflow check
+        require(now + _lockTime >= now);                   // overflow check
+
+        acc.balance += msg.value;
+        if (now + _lockTime > acc.unlockTime) acc.unlockTime = now + _lockTime;
+
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        // Checks
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+
+        // Interactions
+        msg.sender.transfer(_am); // reverts on failure; balance change is rolled back
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+```
+
+# Changes Made
+
+## 1. Reentrancy in `Collect` (main issue)
+- **Before:** `msg.sender.call.value(_am)()` was sent first, and `acc.balance -= _am` ran afterward. A malicious contract could re-enter `Collect` from its fallback function and withdraw repeatedly before its balance was reduced.
+- **After:** The function follows the **Checks-Effects-Interactions** pattern:
+  - It validates the request.
+  - It deducts the balance.
+  - Only then does it send Ether.
+- `transfer` also forwards only 2300 gas and reverts the whole transaction on failure. A failed send therefore cannot leave the balance deducted.
+- `Collect` is no longer `payable`, because it has no reason to receive Ether.
+
+## 2. Unbounded `History` array in `Log`
+- **Before:** Anyone could call `AddMessage` and grow `History` without limit.
+- **After:** `Log` records its deployer as `owner`, and `AddMessage` is restricted with `onlyOwner`. `MONEY_BOX` deploys its own `Log` in its constructor, so only `MONEY_BOX` can write entries.
+
+## 3. Initialization / access-control flaws (related hardening)
+- **Before:** Anyone could call `SetMinSum` and `SetLogFile` before initialization, and anyone could call `Initialized()`. This is a known honeypot pattern: an attacker could point `LogFile` at a malicious contract that reverts on `"Collect"` and lock users' funds.
+- **After:**
+  - An `owner` is set in the constructor.
+  - `SetMinSum` and `Initialized` are `onlyOwner`.
+  - `SetLogFile` is removed, because the log is created internally and cannot be swapped for a malicious contract.
+
+## 4. Minor safety improvements
+- Overflow checks are added in `Put`.
+- `throw` is replaced with `require`.
+- `var` is replaced with explicit `Holder storage`.

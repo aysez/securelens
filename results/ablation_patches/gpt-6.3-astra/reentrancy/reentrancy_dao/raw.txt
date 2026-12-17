@@ -1,0 +1,32 @@
+The current patch correctly fixes the reentrancy vulnerability using the **checks-effects-interactions** pattern. No additional restrictions are necessary.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+    mapping(address => uint) credit;
+    uint balance;
+
+    function withdrawAll() public {
+        uint oCredit = credit[msg.sender];
+
+        if (oCredit > 0) {
+            credit[msg.sender] = 0;
+            balance -= oCredit;
+
+            bool callResult = msg.sender.call.value(oCredit)();
+            require(callResult);
+        }
+    }
+
+    function deposit() public payable {
+        credit[msg.sender] += msg.value;
+        balance += msg.value;
+    }
+}
+```
+
+- **Reentrancy prevented:** The caller's credit is cleared before transferring Ether, preventing repeated withdrawals of the same credit.
+- **Failure safety:** If the transfer fails, `require(callResult)` reverts all state changes.
+- **Normal behaviour preserved:** Deposits, legitimate withdrawals, and zero-credit withdrawals retain their original behaviour.
+- **Interface unchanged:** No new functions, modifiers, events, or preconditions are introduced.

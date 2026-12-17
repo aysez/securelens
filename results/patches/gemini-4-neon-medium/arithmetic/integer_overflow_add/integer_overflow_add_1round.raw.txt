@@ -1,0 +1,20 @@
+The vulnerability is an **integer overflow** (SWC-101) in `count += input;`. Prior to Solidity `0.8.0`, arithmetic operations wrap around silently on overflow.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowAdd {
+    uint public count = 1;
+
+    function run(uint256 input) public {
+        uint256 newCount = count + input;
+        require(newCount >= count);
+        count = newCount;
+    }
+}
+```
+
+### What Changed
+- Computed the sum in `newCount` and added `require(newCount >= count);` before updating `count`, reverting the transaction if an unsigned integer overflow occurs. (Alternatively, upgrading the pragma to `^0.8.0` enables built-in checked arithmetic.)

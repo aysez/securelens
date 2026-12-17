@@ -1,0 +1,41 @@
+I fixed both reported problems below.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Map {
+    address public owner;
+    mapping(uint256 => uint256) private map;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function set(uint256 key, uint256 value) public {
+        map[key] = value;
+    }
+
+    function get(uint256 key) public view returns (uint256) {
+        return map[key];
+    }
+
+    function withdraw() public onlyOwner {
+        msg.sender.transfer(address(this).balance);
+    }
+}
+```
+
+**1. Anyone could set the array's length (arbitrary storage write)**
+In Solidity 0.4.x, a dynamic array's length can be set directly. Calling `set(2**256 - 1, x)` set `map.length = key + 1`, which wraps around to `0`. The array then covered the whole storage space. Array elements are stored starting at `keccak256(slot)`, so an attacker could pick a `key` that points to slot 0. Slot 0 holds `owner`, so the attacker could write their own address there and then call `withdraw()`.
+**Fix:** I replaced `uint256[]` with `mapping(uint256 => uint256)`. Mappings have no length, and their keys are hashed to storage locations, so a user-chosen key can't reach `owner` or any other state variable. `get` and `set` work the same way as before.
+
+**2. `owner` was never set**
+`owner` stayed at its default value, `address(0)`. As a result, `withdraw()` was either unusable, or the attack above could take it over.
+**Fix:** A constructor now sets `owner = msg.sender` when the contract is deployed. An `onlyOwner` modifier protects `withdraw()`.
+
+If you need to keep the array, you can remove the line that resizes it and bound the key instead. For example, use `require(key < map.length)` and add new elements with `map.push(value)`. You could also restrict `set` to `onlyOwner`.

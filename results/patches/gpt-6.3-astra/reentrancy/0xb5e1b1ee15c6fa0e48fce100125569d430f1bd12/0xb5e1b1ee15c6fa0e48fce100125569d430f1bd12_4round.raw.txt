@@ -1,0 +1,95 @@
+The fixed contract addresses both reported vulnerabilities using the **Checks-Effects-Interactions pattern**, a **reentrancy guard**, and **event-based logging**.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Private_Bank
+{
+    mapping(address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked = false;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function Private_Bank(address _log) public
+    {
+        require(_log != address(0));
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(msg.value > MinDeposit);
+
+        balances[msg.sender] += msg.value;
+
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+        public
+        nonReentrant
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+
+        // Effects
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    event Message(
+        address indexed Sender,
+        string Data,
+        uint Val,
+        uint Time
+    );
+
+    function AddMessage(
+        address _adr,
+        uint _val,
+        string _data
+    )
+        public
+    {
+        Message(_adr, _data, _val, now);
+    }
+}
+```
+
+### Vulnerabilities fixed
+
+| Vulnerability | Fix |
+|---|---|
+| Reentrancy in `CashOut()` | Deducts the balance before transferring Ether. |
+| Cross-function reentrancy | Applies a shared `nonReentrant` modifier to `Deposit()` and `CashOut()`. |
+| User-controlled array growth | Replaces `History.push(LastMsg)` with event-based logging. |
+| Failed Ether transfer | Uses `require()` to revert the transaction and restore the balance automatically. |
+| Invalid withdrawals | Rejects zero-value withdrawals and insufficient balances. |
+
+**Compatibility:** The contract retains Solidity `^0.4.19`. Transaction history is now available through blockchain event logs instead of the public `History` array.
+
+**Note:** The code has not been compiled or tested, as requested. For production deployment, migrating to a supported Solidity 0.8.x release is recommended.

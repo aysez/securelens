@@ -1,0 +1,88 @@
+The corrected contract uses the **Checks-Effects-Interactions** pattern to prevent reentrancy while preserving the original public interface and transaction behavior. If a withdrawal transfer fails, the deducted balance is restored.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function PrivateBank(address _log)
+        public
+    {
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+        public
+        payable
+    {
+        if (msg.value >= MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+        public
+    {
+        if (_am <= balances[msg.sender])
+        {
+            // Update the balance before transferring Ether.
+            balances[msg.sender] -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender, _am, "CashOut");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                balances[msg.sender] += _am;
+            }
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Changes and compatibility**
+
+- **Reentrancy fixed:** The balance is deducted before the external Ether transfer, preventing repeated withdrawals against the same balance.
+- **Failure behavior preserved:** Failed transfers restore the original balance without introducing a revert.
+- **Public interface preserved:** Both contracts, the constructor parameter, public functions, state variable getters, and logging mechanism remain intact.
+- **Original behavior preserved:** Below-minimum deposits, excessive withdrawal requests, zero-value withdrawals, and direct Ether transfers retain their original behavior.
+- **No additional preconditions:** No new `require` statements or restrictive modifiers are introduced.
+
+The security fix is confined to `CashOut`. The contract has not been compiled or tested, as requested.

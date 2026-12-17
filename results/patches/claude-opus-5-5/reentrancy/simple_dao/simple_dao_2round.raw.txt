@@ -1,0 +1,47 @@
+Here's the fixed contract. It updates state before the external call (checks-effects-interactions) and also adds a reentrancy guard:
+
+```solidity
+pragma solidity ^0.4.2;
+
+contract SimpleDAO {
+    mapping (address => uint) public credit;
+
+    bool private locked;
+
+    modifier noReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function donate(address to) payable {
+        credit[to] += msg.value;
+    }
+
+    function withdraw(uint amount) noReentrant {
+        // Checks
+        require(credit[msg.sender] >= amount);
+
+        // Effects: update state BEFORE the external call
+        credit[msg.sender] -= amount;
+
+        // Interactions: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(amount);
+    }
+
+    function queryCredit(address to) constant returns (uint) {
+        return credit[to];
+    }
+}
+```
+
+**What changed and why**
+
+1. **Checks-effects-interactions.** `credit[msg.sender] -= amount` now runs *before* Ether is sent. If an attacker re-enters `withdraw`, their balance has already gone down, so the `require` check fails. This is the core fix for the reported reentrancy.
+2. **`transfer` instead of `call.value()()`.** `transfer` forwards only a 2300-gas stipend, which isn't enough to re-enter. It also reverts automatically on failure. The original code ignored `res`, so a failed send still deducted the credit, or with the original ordering left the state inconsistent.
+3. **`noReentrant` mutex.** This guards against single-function and cross-function reentrancy. Slither flagged `credit` as shared with `donate` and `queryCredit`. The guard can be applied to any other function that touches `credit`.
+4. **`require` instead of `if`.** A withdrawal with insufficient credit now reverts instead of silently doing nothing.
+5. **`queryCredit` marked `constant`.** It only reads state. `constant` is the 0.4.x equivalent of `view`.
+
+Note: `require` and `transfer` need Solidity ≥ 0.4.10. If you're compiling with an older 0.4.x compiler, bump the pragma to `^0.4.10`. Also, if the recipient may be a contract that needs more than 2300 gas to receive Ether, you can keep `call.value(amount)()`. In that case it must stay *after* the state update, and you should add `require(res);`.

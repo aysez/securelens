@@ -1,0 +1,20 @@
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxOneFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            initialized = 1;
+            return;
+        }
+
+        require(input <= count, "Integer underflow");
+        count -= input;
+    }
+}
+```
+
+The `require` check prevents integer underflow by ensuring `input` never exceeds `count` before subtraction, while preserving the original initialization behavior.

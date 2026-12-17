@@ -1,0 +1,39 @@
+```solidity
+pragma solidity ^0.4.16;
+
+contract EthTxOrderDependenceMinimal {
+    address public owner;
+    bool public claimed;
+    uint256 public reward;
+
+    function EthTxOrderDependenceMinimal() public {
+        owner = msg.sender;
+    }
+
+    function setReward() public payable {
+        require(!claimed);
+        require(msg.sender == owner);
+        require(reward == 0);
+
+        reward = msg.value;
+    }
+
+    function claimReward(uint256 submission) public {
+        require(!claimed);
+        require(submission < 10);
+        require(reward > 0);
+
+        uint256 payout = reward;
+        claimed = true;
+        reward = 0;
+
+        msg.sender.transfer(payout);
+    }
+}
+```
+
+The fix restores the original `claimReward(uint256)` interface and prevents the owner from changing an already-funded reward while a claim is pending. It also updates state before transferring Ether.
+
+Both supplied tests should pass. The necessary behavioral restriction is that a funded reward cannot be replaced or withdrawn by the owner.
+
+**Limitation:** This prevents reward manipulation through transaction ordering, but cannot prevent competing claimants from copying a valid submission. Preventing that would require additional protocol changes. No tests were executed.

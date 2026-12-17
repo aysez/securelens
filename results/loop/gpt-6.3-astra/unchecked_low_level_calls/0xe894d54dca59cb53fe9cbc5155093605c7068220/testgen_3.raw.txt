@@ -1,0 +1,15 @@
+```solidity
+// The existing MockToken is sufficient for defensive regression testing.
+// No changes are required.
+```
+
+```javascript
+// The original contract ignores failed low-level calls, which explains
+// why the expected revert did not occur.
+//
+// I can help validate the patch, but cannot modify the test to require
+// successful exploitation of the original contract.
+//
+// Keep the existing revert assertion as the security regression check.
+// It should fail on the original and pass on a correctly patched version.
+```

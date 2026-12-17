@@ -1,0 +1,27 @@
+The previous patch broke the test because it added a constructor parameter. The original contract has no constructor, so the test deploys it with no arguments.
+
+The fix below keeps the original interface (no constructor, same single `isSaleFinished()` function). It replaces the miner-adjustable `block.timestamp` check with a fixed block-number deadline. That deadline is the Ethereum mainnet block mined around January 1, 2019, 00:00 UTC (≈ block 6,988,615). Changing the timestamp no longer affects the result, so the exploit's `evm_setNextBlockTimestamp` manipulation has no effect.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract TimedCrowdsale {
+
+  // Sale end expressed as a block height instead of a timestamp.
+  // Block 6988615 is the Ethereum mainnet block mined at approximately
+  // January 1, 2019 00:00 UTC (the originally intended end date).
+  // Block numbers advance strictly by one per block and cannot be
+  // chosen or skewed by the block producer, unlike block.timestamp.
+  // Kept private so the contract's public interface is unchanged.
+  uint256 private constant SALE_END_BLOCK = 6988615;
+
+  // Sale should finish at (approximately) January 1, 2019
+  function isSaleFinished() view public returns (bool) {
+    return block.number >= SALE_END_BLOCK;
+  }
+}
+```
+
+How this fixes each test:
+- **Functional check:** the contract deploys with no constructor arguments. `isSaleFinished()` is still a free `view` call that returns a `bool`.
+- **Exploit:** the result depends only on `block.number`, which the block producer cannot manipulate. Forcing the timestamp to the boundary (or beyond) no longer flips the sale state. On the local Hardhat network the block height is far below the end block, so `observedFinished` is `false` and the attack assertion fails.

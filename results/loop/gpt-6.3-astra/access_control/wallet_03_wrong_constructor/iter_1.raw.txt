@@ -1,0 +1,46 @@
+The patched contract already fixes the constructor vulnerability. The supplied `"rejects unauthorized migration"` test passes when the unauthorized transaction **reverts**, meaning the attack was prevented. The benchmark appears to interpret that result backwards.
+
+The following contract preserves the patched public interface and the original deposit and withdrawal conditions, without introducing unnecessary restrictions.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address private creator;
+
+    mapping(address => uint256) private balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        assert(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(msg.sender == creator);
+
+        to.transfer(address(this).balance);
+    }
+}
+```
+
+**Expected results**
+
+- Functional check — **PASS**.
+- Unauthorized migration attempt — **REVERT**.
+- Actual ownership takeover exploit — **FAIL**.
+- Supplied defensive regression test — **PASS**.
+
+The constructor executes only during deployment, and no public function can subsequently overwrite `creator`.
+
+The supplied defensive test must pass for a secure implementation. Making it fail by permitting unauthorized migration would reintroduce the vulnerability. The benchmark's result interpretation needs correction.

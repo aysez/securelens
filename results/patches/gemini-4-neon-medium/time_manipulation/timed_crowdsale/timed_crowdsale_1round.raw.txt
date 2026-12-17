@@ -1,0 +1,25 @@
+### Vulnerability
+
+1. **Timestamp Dependence (SWC-116):** The contract relies on `block.timestamp` to determine whether the crowdsale has ended. Block timestamps can be slightly manipulated by miners/validators, making them unsafe for exact or critical time-based conditions.
+2. **Floating Pragma (SWC-103):** Using `^0.4.25` allows compilation with unintended compiler versions.
+
+### Fix
+
+Replace `block.timestamp` with `block.number` against a target `endBlock` set at deployment, and lock the compiler pragma.
+
+```solidity
+pragma solidity 0.4.25;
+
+contract TimedCrowdsale {
+    uint256 public endBlock;
+
+    constructor(uint256 _endBlock) public {
+        require(_endBlock > block.number, "End block must be in the future");
+        endBlock = _endBlock;
+    }
+
+    function isSaleFinished() public view returns (bool) {
+        return block.number >= endBlock;
+    }
+}
+```

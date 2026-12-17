@@ -1,0 +1,81 @@
+```solidity
+pragma solidity ^0.4.22;
+
+contract FibonacciBalance {
+
+    // Keep the library address separate from the library's start slot.
+    uint public start = 3;
+    uint public calculatedFibNumber;
+    address public fibonacciLibrary;
+    uint public withdrawalCounter;
+
+    constructor(address _fibonacciLibrary) public payable {
+        fibonacciLibrary = _fibonacciLibrary;
+    }
+
+    function withdraw() public {
+        withdrawalCounter += 1;
+
+        // Calculate locally without delegatecall.
+        calculatedFibNumber = fibonacci(withdrawalCounter);
+
+        msg.sender.transfer(calculatedFibNumber * 1 ether);
+    }
+
+    function fibonacci(uint n) internal view returns (uint) {
+        if (n == 0) return start;
+
+        uint a = start;
+        uint b = start + 1;
+
+        for (uint i = 1; i < n; i++) {
+            uint next = a + b;
+            a = b;
+            b = next;
+        }
+
+        return b;
+    }
+
+    // Prevent arbitrary delegated execution.
+    function() public {
+        revert();
+    }
+}
+
+contract FibonacciLib {
+
+    uint public start;
+    uint public calculatedFibNumber;
+
+    function setStart(uint _start) public {
+        start = _start;
+    }
+
+    function setFibonacci(uint n) public {
+        calculatedFibNumber = fibonacci(n);
+    }
+
+    function fibonacci(uint n) internal view returns (uint) {
+        if (n == 0) return start;
+
+        uint a = start;
+        uint b = start + 1;
+
+        for (uint i = 1; i < n; i++) {
+            uint next = a + b;
+            a = b;
+            b = next;
+        }
+
+        return b;
+    }
+}
+```
+
+- **Functional check:** Restores `FibonacciLib`, the original constructor parameter, and all original public getters and functions.
+- **Exploit check:** Storage slot zero contains `start` instead of `fibonacciLibrary`, so the supplied address assertion should fail.
+- **Security fix:** Removes both unsafe `delegatecall` operations, preventing library code from modifying the balance contract's storage.
+- **Normal withdrawals:** Remain publicly accessible without additional authorization requirements.
+
+The supplied exploit test checks storage layout alone. Removing `delegatecall` addresses the underlying vulnerability. The contract has not been executed, as requested.

@@ -1,0 +1,44 @@
+The patch fixes the bug, but it adds one precondition that isn't needed. The original `refund()` worked for a caller with zero balance: it just sent 0 wei. The patched version adds `require(amount > 0)`, so that same call now reverts, which changes behaviour for honest users. The attack is stopped by setting the balance to 0 before sending, so the `require` can go.
+
+The `withdraw()` reordering is also worth keeping. It's a safe checks-effects-interactions change, and amounts that worked before still work.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        assert(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+        balances[msg.sender] -= amount;          // effect before interaction
+        msg.sender.transfer(amount);
+    }
+
+    function refund() public {
+        uint256 amount = balances[msg.sender];
+        balances[msg.sender] = 0;                // FIX: zero the balance before sending
+        msg.sender.transfer(amount);
+    }
+
+    // In an emergency the owner can migrate all funds to a different address.
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        to.transfer(address(this).balance);
+    }
+}
+```
+
+**Why this works:**
+- **The attack is blocked:** after the first `refund()`, the caller's balance is 0, so calling it again sends 0 wei. An attacker can't take more than they deposited. If the `transfer` fails, the whole call reverts and the balance goes back to what it was, so no money is lost.
+- **Honest users see no change:** `deposit`, `withdraw`, `refund` and `migrateTo` keep the same signatures and the same successful behaviour. No new `require` checks were added.

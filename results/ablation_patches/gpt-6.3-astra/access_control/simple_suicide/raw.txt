@@ -1,0 +1,22 @@
+```solidity
+pragma solidity ^0.4.0;
+
+contract SimpleSuicide {
+    address private owner;
+
+    function SimpleSuicide() public {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function sudicideAnyone() public onlyOwner {
+        selfdestruct(owner);
+    }
+}
+```
+
+The current patch is correct. It restricts destruction to the deployer, preserves the original public interface, and introduces no unnecessary preconditions.

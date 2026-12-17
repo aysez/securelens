@@ -1,0 +1,32 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract Reentrancy_bonus {
+
+    mapping(address => uint) private userBalances;
+    mapping(address => bool) private claimedBonus;
+    mapping(address => uint) private rewardsForA;
+
+    function withdrawReward(address recipient) public {
+        uint amountToWithdraw = rewardsForA[recipient];
+        rewardsForA[recipient] = 0;
+
+        (bool success, ) = recipient.call.value(amountToWithdraw)("");
+        require(success);
+    }
+
+    function getFirstWithdrawalBonus(address recipient) public {
+        require(!claimedBonus[recipient]);
+
+        // Update state before the external interaction.
+        claimedBonus[recipient] = true;
+        rewardsForA[recipient] += 100;
+
+        withdrawReward(recipient);
+    }
+}
+```
+
+**Fix:** Set `claimedBonus[recipient] = true` before calling `withdrawReward(recipient)`, following the checks-effects-interactions pattern. This prevents a reentrant call from claiming the same bonus again.
+
+The correction preserves the original public interface, storage layout, third-party recipient support, and zero-value withdrawals. It removes the unnecessary restrictions introduced by the current patch. If the transfer fails, the transaction reverts, restoring the previous state.

@@ -1,0 +1,33 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+    mapping(address => uint) credit;
+    uint balance;
+
+    function withdrawAll() public {
+        uint oCredit = credit[msg.sender];
+
+        if (oCredit > 0) {
+            credit[msg.sender] = 0;
+            balance -= oCredit;
+
+            bool callResult = msg.sender.call.value(oCredit)();
+            require(callResult);
+        }
+    }
+
+    function deposit() public payable {
+        credit[msg.sender] += msg.value;
+        balance += msg.value;
+    }
+}
+```
+
+**The current patch already fixes the reentrancy vulnerability.** Clearing the sender’s credit before the external call prevents repeated withdrawals of the same funds. If the transfer fails, `require(callResult)` reverts the state changes.
+
+The supplied `"exploit"` test never attempts reentrancy. Its receiver simply accepts Ether, and its assertions verify legitimate withdrawal behavior.
+
+Consequently, both tests should pass with the corrected contract. Forcing the `"exploit"` test to fail would require breaking legitimate behavior or introducing an unnecessary restriction, contrary to your requirements.
+
+The benchmark needs a corrected security test or result classification. A passing result for this particular test does not indicate a successful attack.

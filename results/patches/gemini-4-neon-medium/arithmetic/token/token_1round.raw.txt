@@ -1,0 +1,32 @@
+### Vulnerability
+In `transfer`, both `balances[msg.sender]` and `_value` are unsigned integers (`uint`). Because an unsigned integer can never be negative, `balances[msg.sender] - _value >= 0` is a tautology (always `true`). When `_value > balances[msg.sender]`, the subtraction underflows and wraps around to a large positive value, allowing an attacker to transfer more tokens than they own.
+
+### Fix
+Check `balances[msg.sender] >= _value` before subtracting (preventing underflow), and check `balances[_to] + _value >= balances[_to]` (preventing overflow).
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Token {
+
+    mapping(address => uint) balances;
+    uint public totalSupply;
+
+    function Token(uint _initialSupply) public {
+        balances[msg.sender] = totalSupply = _initialSupply;
+    }
+
+    function transfer(address _to, uint _value) public returns (bool) {
+        require(balances[msg.sender] >= _value);
+        require(balances[_to] + _value >= balances[_to]);
+
+        balances[msg.sender] -= _value;
+        balances[_to] += _value;
+        return true;
+    }
+
+    function balanceOf(address _owner) public constant returns (uint balance) {
+        return balances[_owner];
+    }
+}
+```

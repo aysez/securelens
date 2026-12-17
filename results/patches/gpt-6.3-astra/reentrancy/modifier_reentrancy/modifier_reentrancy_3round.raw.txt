@@ -1,0 +1,40 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract ModifierEntrancy {
+    mapping(address => uint) public tokenBalance;
+    string constant name = "Nu Token";
+
+    function airDrop() public hasNoBalance {
+        // Update state before making the external call.
+        tokenBalance[msg.sender] = 20;
+
+        require(
+            keccak256(abi.encodePacked(name)) ==
+            Bank(msg.sender).supportsToken(),
+            "Unsupported token"
+        );
+    }
+
+    modifier hasNoBalance() {
+        require(tokenBalance[msg.sender] == 0, "Already claimed");
+        _;
+    }
+}
+
+contract Bank {
+    function supportsToken() external pure returns (bytes32) {
+        return keccak256(abi.encodePacked("Nu Token"));
+    }
+}
+```
+
+**Fix:** The contract now follows the Checks-Effects-Interactions (CEI) pattern.
+
+- **Checks:** Verify that the caller has no existing balance.
+- **Effects:** Assign the caller 20 tokens before executing external code.
+- **Interactions:** Call `supportsToken()` to validate token support.
+
+Any reentrant call to `airDrop()` fails because the caller's balance is already set to 20. If token validation fails, `require` reverts the entire transaction, including the balance update.
+
+The contract remains compatible with Solidity `^0.4.24`.

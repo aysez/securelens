@@ -1,0 +1,25 @@
+The current patched version correctly fixes the unprotected `selfdestruct` vulnerability (SWC-106) without breaking the contract's public interface or legitimate usage:
+
+- **Vulnerability removed:** The constructor (`SimpleSuicide()`) records the deployer as `owner`, and `onlyOwner` restricts `sudicideAnyone()` so unauthorized callers revert instead of destroying the contract. Because `SimpleSuicide` matches the contract name exactly, it acts as a true constructor in Solidity `0.4.x` and cannot be re-invoked after deployment.
+- **Interface & honest usage preserved:** The contract name, zero-argument constructor, and `sudicideAnyone()` signature remain unchanged (`owner` stays internal so no extra public getter is added), and the legitimate owner can still invoke `sudicideAnyone()` to destroy the contract and receive its balance.
+
+```solidity
+pragma solidity ^0.4.0;
+
+contract SimpleSuicide {
+  address owner;
+
+  function SimpleSuicide() public {
+    owner = msg.sender;
+  }
+
+  modifier onlyOwner() {
+    require(msg.sender == owner);
+    _;
+  }
+
+  function sudicideAnyone() public onlyOwner {
+    selfdestruct(owner);
+  }
+}
+```

@@ -1,0 +1,129 @@
+The fixed contract removes owner shadowing, checks token and Ether transfer results, prevents unauthorized initialization, and applies the checks-effects-interactions pattern to mitigate reentrancy.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Ownable {
+    address public newOwner;
+    address public owner;
+
+    function Ownable() public {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function changeOwner(address addr) public onlyOwner {
+        require(addr != address(0));
+        newOwner = addr;
+    }
+
+    function confirmOwner() public {
+        require(msg.sender == newOwner);
+        owner = newOwner;
+        newOwner = address(0);
+    }
+}
+
+contract ERC20 {
+    function transfer(address to, uint256 amount)
+        public
+        returns (bool);
+}
+
+contract Token is Ownable {
+    function WithdrawToken(
+        address token,
+        uint256 amount,
+        address to
+    )
+        public
+        onlyOwner
+    {
+        require(token != address(0));
+        require(to != address(0));
+        require(amount > 0);
+
+        uint256 size;
+        assembly {
+            size := extcodesize(token)
+        }
+        require(size > 0);
+
+        require(ERC20(token).transfer(to, amount));
+    }
+}
+
+contract TokenBank is Token {
+    uint256 public MinDeposit;
+    mapping(address => uint256) public Holders;
+
+    function TokenBank() public {
+        MinDeposit = 1 ether;
+    }
+
+    function() public payable {
+        Deposit();
+    }
+
+    function Deposit() public payable {
+        require(msg.value > MinDeposit);
+
+        uint256 updatedBalance = Holders[msg.sender] + msg.value;
+        require(updatedBalance >= Holders[msg.sender]);
+
+        Holders[msg.sender] = updatedBalance;
+    }
+
+    function WitdrawTokenToHolder(
+        address _to,
+        address _token,
+        uint256 _amount
+    )
+        public
+        onlyOwner
+    {
+        require(_to != address(0));
+        require(Holders[_to] > 0);
+
+        Holders[_to] = 0;
+
+        WithdrawToken(_token, _amount, _to);
+    }
+
+    function WithdrawToHolder(address _addr, uint256 _wei)
+        public
+        onlyOwner
+    {
+        require(_addr != address(0));
+        require(_wei > 0);
+        require(Holders[_addr] >= _wei);
+        require(address(this).balance >= _wei);
+
+        // Update state before transferring Ether.
+        Holders[_addr] -= _wei;
+
+        // Execute the transfer and revert on failure.
+        require(_addr.call.value(_wei)());
+    }
+}
+```
+
+### Vulnerabilities fixed
+
+| Vulnerability | Fix |
+|---|---|
+| State variable shadowing | Removed the duplicate `owner` declaration from `Token`. |
+| Locked Ether | Correctly invoked the Ether transfer using `.call.value(_wei)()`. |
+| Unchecked token transfer | Used a typed ERC20 interface and checked the returned boolean. |
+| Unchecked Ether transfer | Wrapped the external call in `require()`. |
+| Unauthorized initialization | Replaced `initTokenBank()` with a constructor. |
+| Reentrancy | Deducted the holder's balance before transferring Ether. |
+| Integer overflow | Added an overflow check when recording deposits. |
+| Incorrect withdrawal condition | Removed the requirement that the owner must have deposited Ether. |
+| Uncredited deposits | Reverted deposits that do not meet the minimum requirement. |
+
+**Important:** This preserves Solidity `^0.4.18` compatibility and the original owner-controlled withdrawal model. The original token withdrawal behavior, which clears the holder's entire Ether credit, is also preserved and should be reviewed against the intended business logic. The contract has not been compiled or tested.

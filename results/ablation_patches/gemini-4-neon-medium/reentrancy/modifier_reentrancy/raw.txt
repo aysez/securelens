@@ -1,0 +1,63 @@
+### Review of the Current Patched Version
+
+The current patched version moves `_;` before the external call in `supportsToken`, which applies the **Checks-Effects-Interactions (CEI)** pattern:
+1. `hasNoBalance` verifies `tokenBalance[msg.sender] == 0`.
+2. `airDrop()` updates `tokenBalance[msg.sender] += 20`.
+3. `supportsToken` then performs the external call to `Bank(msg.sender).supportsToken()` and reverts the whole transaction (including the balance update) if the check fails.
+
+This already prevents the reentrancy exploit—any reentrant call to `airDrop()` fails `hasNoBalance` because `tokenBalance[msg.sender]` is already `20`—while allowing honest `Bank` contracts to receive `20` tokens as before.
+
+For defense-in-depth, we can keep this CEI ordering and also add a private `nonReentrant` guard on `airDrop()` so reentrant calls are explicitly rejected without altering the contract's public interface or affecting honest callers.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract ModifierEntrancy {
+    mapping (address => uint) public tokenBalance;
+    string constant name = "Nu Token";
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function airDrop() nonReentrant hasNoBalance supportsToken public {
+        tokenBalance[msg.sender] += 20;
+    }
+
+    modifier supportsToken() {
+        _;
+        require(keccak256(abi.encodePacked("Nu Token")) == Bank(msg.sender).supportsToken());
+    }
+
+    modifier hasNoBalance {
+        require(tokenBalance[msg.sender] == 0);
+        _;
+    }
+}
+
+contract Bank {
+    function supportsToken() external pure returns(bytes32) {
+        return(keccak256(abi.encodePacked("Nu Token")));
+    }
+}
+
+contract attack {
+    bool hasBeenCalled;
+    function supportsToken() external returns(bytes32) {
+        if(!hasBeenCalled) {
+            hasBeenCalled = true;
+            ModifierEntrancy(msg.sender).airDrop();
+        }
+        return(keccak256(abi.encodePacked("Nu Token")));
+    }
+    function call(address token) public {
+        ModifierEntrancy(token).airDrop();
+    }
+}
+```

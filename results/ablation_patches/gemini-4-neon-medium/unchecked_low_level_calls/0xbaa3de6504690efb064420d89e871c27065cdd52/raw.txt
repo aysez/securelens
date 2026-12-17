@@ -1,0 +1,55 @@
+### Review of the Current Patched Version
+
+The vulnerability in the original contract (`UNCHECKED_LL_CALLS` at line 14) is that `Proxy.proxy` ignores the boolean return value of `target.call.value(msg.value)(data)`, allowing failed low-level calls to succeed silently.
+
+The current patched version fixes that check (`bool success = ...; require(success);`), but introduces extra preconditions and state changes that break normal usage for honest callers:
+
+1. **`onlyOwner` added to `Proxy.proxy`**: In the original contract, any caller can invoke `proxy(target, data)`. Restricting it to `onlyOwner` breaks honest non-owner callers and is unnecessary to fix the unchecked low-level call.
+2. **`onlyOwner` added to `VaultProxy.Vault`**: In the original contract, any EOA (`msg.sender == tx.origin`) can call `Vault()` to deposit. Restricting it to `onlyOwner` breaks honest non-owner callers.
+3. **`Owner` state variable and `onlyOwner` / `transferOwner` changes**: Moving `public` onto `Proxy.Owner` changes `Proxy`'s public ABI, and adding `require(_owner != address(0))` and changing `onlyOwner` from `if` to `require` add unnecessary preconditions not needed to fix the vulnerability.
+
+### Corrected Full Contract
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract Proxy {
+    modifier onlyOwner { if (msg.sender == Owner) _; } address Owner = msg.sender;
+
+    function transferOwner(address _owner) public onlyOwner {
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable {
+        bool success = target.call.value(msg.value)(data);
+        require(success);
+    }
+}
+
+contract VaultProxy is Proxy {
+    address public Owner;
+    mapping (address => uint256) public Deposits;
+
+    function () public payable { }
+
+    function Vault() public payable {
+        if (msg.sender == tx.origin) {
+            Owner = msg.sender;
+            deposit();
+        }
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.25 ether) {
+            Deposits[msg.sender] += msg.value;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount > 0 && Deposits[msg.sender] >= amount) {
+            Deposits[msg.sender] -= amount;
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```

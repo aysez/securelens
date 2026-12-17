@@ -1,0 +1,82 @@
+### Fixes Applied
+
+1. **Reentrancy in `ETH_FUND.CashOut` (and `Deposit`):**
+   - Applied the **Checks-Effects-Interactions** pattern by updating `balances[msg.sender] -= _am;` *before* transferring Ether.
+   - Replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)`, which limits forwarded gas to 2300 and reverts automatically on failure.
+   - Removed the unnecessary `payable` modifier from `CashOut`.
+   - Moved `lastBlock = block.number;` before the external call `TransferLog.AddMessage(...)` in `Deposit`.
+2. **User-controlled array length in `Log`:**
+   - Replaced the dynamic `Message[] public History` array and `History.push(LastMsg)` with a `mapping (uint => Message) public History` and a `historyCount` counter (along with a `MessageAdded` event), eliminating unbounded dynamic array length manipulation while preserving the `AddMessage` and `History(uint)` interfaces.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_FUND
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    uint lastBlock;
+
+    function ETH_FUND(address _log)
+    public
+    {
+        require(_log != address(0));
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value > MinDeposit)
+        {
+            balances[msg.sender] += msg.value;
+            lastBlock = block.number;
+            TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+        }
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        if(_am <= balances[msg.sender] && block.number > lastBlock)
+        {
+            balances[msg.sender] -= _am;
+            msg.sender.transfer(_am);
+            TransferLog.AddMessage(msg.sender, _am, "CashOut");
+        }
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint Time;
+    }
+
+    mapping (uint => Message) public History;
+    uint public historyCount;
+
+    event MessageAdded(address indexed Sender, string Data, uint Val, uint Time);
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        History[historyCount] = Message(_adr, _data, _val, now);
+        historyCount++;
+        MessageAdded(_adr, _data, _val, now);
+    }
+}
+```

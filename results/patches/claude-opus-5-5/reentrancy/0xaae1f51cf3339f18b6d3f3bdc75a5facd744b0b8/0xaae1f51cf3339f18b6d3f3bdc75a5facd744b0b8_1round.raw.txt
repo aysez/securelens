@@ -1,0 +1,149 @@
+# Fixed DEP_BANK Contract
+
+The main bug is reentrancy in `Collect`. The contract sends Ether with `msg.sender.call.value(_am)()` before it reduces `balances[msg.sender]`. An attacker's fallback function can call `Collect` again during that transfer. Each nested call still sees the old balance, so the attacker can drain the contract.
+
+The fix follows the Checks-Effects-Interactions pattern: check the conditions, update state, and only then make the external call. The patch also closes a few related holes:
+
+- **Unprotected initialization:** anyone could call `SetMinSum`, `SetLogFile` or `Initialized`. These are now owner-only.
+- **Unbounded log writes:** anyone could call `LogFile.AddMessage` and grow `History` without limit. Only an authorized writer can add messages now.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract DEP_BANK
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Constructor (pre-0.4.22 syntax)
+    function DEP_BANK() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        // Checks
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        require(msg.sender.call.value(_am)());
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public writer;
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    // Owner authorizes the bank contract as the only writer
+    function SetWriter(address _writer) public {
+        require(msg.sender == owner);
+        writer = _writer;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        require(msg.sender == writer);
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Summary of changes
+
+| Issue | Fix |
+|---|---|
+| Reentrancy in `Collect` | The balance is reduced **before** `call.value`. If the transfer fails, `require` reverts and the deduction is undone. |
+| `Collect` was `payable` for no reason | Removed `payable`. |
+| Anyone could call `SetMinSum`, `SetLogFile` or `Initialized` | Added `owner` and the `onlyOwner` modifier. |
+| `LogFile.AddMessage` callable by anyone, so `History` could grow without limit | Only the authorized `writer` (the bank) can append. |
+| Deprecated `throw` | Replaced with `require`. |
+
+**Deployment order:**
+1. Deploy `LogFile`.
+2. Deploy `DEP_BANK`.
+3. Call `LogFile.SetWriter(<DEP_BANK address>)`.
+4. Call `DEP_BANK.SetLogFile(<LogFile address>)` and `SetMinSum(...)`.
+5. Call `Initialized()`.
+
+**Warning about the original contract:** this code matches a well-known honeypot pattern. The deployer can point `SetLogFile` at a malicious contract whose `AddMessage` reverts on `"Collect"`, which blocks every withdrawal. With the owner-only setup and a `LogFile` you deploy yourself, that trick no longer works.

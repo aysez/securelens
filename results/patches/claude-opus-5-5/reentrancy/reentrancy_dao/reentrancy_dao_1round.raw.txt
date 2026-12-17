@@ -1,0 +1,48 @@
+Here is the fixed contract. It applies the **Checks-Effects-Interactions** pattern and adds a reentrancy guard. All state changes now happen before the external call, so a reentrant call sees zero credit.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+    mapping (address => uint) credit;
+    uint balance;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function withdrawAll() public nonReentrant {
+        uint oCredit = credit[msg.sender];
+        if (oCredit > 0) {
+            // Effects: update state BEFORE the external call
+            credit[msg.sender] = 0;
+            balance -= oCredit;
+
+            // Interaction: external call last
+            msg.sender.transfer(oCredit);
+        }
+    }
+
+    function deposit() public payable nonReentrant {
+        credit[msg.sender] += msg.value;
+        balance += msg.value;
+    }
+}
+```
+
+### What changed
+
+1. **State is updated before the external call.** `credit[msg.sender] = 0` and `balance -= oCredit` now run before any Ether is sent. If the recipient re-enters `withdrawAll()`, its credit is already `0`, so nothing more can be drained.
+2. **`transfer` replaces `call.value()()`.** `transfer` forwards only 2300 gas, which is too little for a reentrant call. It also reverts automatically on failure, which undoes the state changes, so no manual `require` is needed.
+3. **A `nonReentrant` guard was added.** It blocks re-entry into `withdrawAll()` and also blocks the cross-function path through `deposit()` that the analyzer flagged on the `credit` mapping.
+
+If the contract must support recipients that need more than 2300 gas (for example, smart contract wallets), you can keep `call` safely because the state is already zeroed and the guard is in place:
+
+```solidity
+require(msg.sender.call.value(oCredit)());
+```

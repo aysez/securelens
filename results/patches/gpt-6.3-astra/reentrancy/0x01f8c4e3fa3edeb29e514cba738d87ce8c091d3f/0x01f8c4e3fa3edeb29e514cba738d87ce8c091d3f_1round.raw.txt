@@ -1,0 +1,146 @@
+The fixed contract addresses reentrancy, uncontrolled log storage, and unauthorized initialization while maintaining Solidity `^0.4.19` compatibility.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PERSONAL_BANK
+{
+    mapping(address => uint256) public balances;
+
+    uint256 public MinSum = 1 ether;
+    address public owner;
+
+    LogFile public Log;
+
+    bool public initialized;
+    bool private locked;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function PERSONAL_BANK() public
+    {
+        owner = msg.sender;
+        Log = new LogFile();
+    }
+
+    function SetMinSum(uint256 _val)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        require(_log != address(0));
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        initialized = true;
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(msg.value > 0);
+
+        uint256 newBalance = balances[msg.sender] + msg.value;
+        require(newBalance >= balances[msg.sender]);
+
+        balances[msg.sender] = newBalance;
+
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint256 _am)
+        public
+        nonReentrant
+    {
+        // Checks
+        require(_am > 0);
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        require(msg.sender.call.value(_am)());
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    address public bank;
+
+    event Message(
+        address indexed Sender,
+        uint256 Val,
+        string Data,
+        uint256 Time
+    );
+
+    function LogFile() public
+    {
+        bank = msg.sender;
+    }
+
+    function AddMessage(
+        address _adr,
+        uint256 _val,
+        string _data
+    )
+        public
+    {
+        require(msg.sender == bank);
+
+        Message(_adr, _val, _data, now);
+    }
+}
+```
+
+### Security fixes
+
+- **Reentrancy:** Deducts the withdrawal amount before transferring Ether, following the Checks-Effects-Interactions pattern.
+- **Cross-function reentrancy:** Applies a shared `nonReentrant` modifier to both `Deposit()` and `Collect()`.
+- **Uncontrolled array growth:** Replaces `History.push(LastMsg)` with event-based logging, eliminating the dynamic storage array.
+- **Access control:** Restricts configuration and initialization functions to the contract owner.
+- **Integer overflow:** Checks deposit arithmetic explicitly.
+- **Failed transfers:** Uses `require()` to revert the transaction and restore balances if the Ether transfer fails.
+- **Unauthorized logging:** Restricts log creation to the bank contract.
+
+**Note:** The contract now deploys its own logger and stores transaction history through events. Any replacement logger must authorize the bank contract and be trusted, since a reverting logger can block deposits and withdrawals.
+
+The code has not been compiled or tested, in accordance with your request.

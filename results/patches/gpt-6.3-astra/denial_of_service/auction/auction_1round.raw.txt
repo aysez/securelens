@@ -1,0 +1,34 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract DosAuction {
+    address public currentFrontrunner;
+    uint public currentBid;
+
+    mapping(address => uint) public pendingReturns;
+
+    function bid() public payable {
+        require(msg.value > currentBid);
+
+        if (currentFrontrunner != address(0)) {
+            pendingReturns[currentFrontrunner] += currentBid;
+        }
+
+        currentFrontrunner = msg.sender;
+        currentBid = msg.value;
+    }
+
+    function withdraw() public {
+        uint amount = pendingReturns[msg.sender];
+        require(amount > 0);
+
+        pendingReturns[msg.sender] = 0;
+
+        msg.sender.transfer(amount);
+    }
+}
+```
+
+**Vulnerability fixed:** Denial of Service (DoS) caused by failed refunds.
+
+The contract uses the **pull payment pattern**, allowing previous bidders to withdraw their refunds independently. A failed refund can no longer block new bids. Resetting the pending balance before transferring Ether also protects against reentrancy.

@@ -1,0 +1,47 @@
+Here is the fixed contract. It uses the **Checks-Effects-Interactions** pattern: all state is updated *before* the external call, so a re-entrant call finds `credit[msg.sender] == 0` and cannot withdraw again. A simple mutex guard is also added as defense-in-depth against cross-function reentrancy (for example, re-entering `deposit()` mid-withdrawal).
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+    mapping (address => uint) credit;
+    uint balance;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function withdrawAll() public nonReentrant {
+        uint oCredit = credit[msg.sender];
+        if (oCredit > 0) {
+            // Effects: update state BEFORE the external call
+            credit[msg.sender] = 0;
+            balance -= oCredit;
+
+            // Interaction: external call happens last
+            bool callResult = msg.sender.call.value(oCredit)();
+            require(callResult);
+        }
+    }
+
+    function deposit() public payable nonReentrant {
+        credit[msg.sender] += msg.value;
+        balance += msg.value;
+    }
+}
+```
+
+### What changed and why
+
+1. **State is zeroed before the call.** `credit[msg.sender] = 0;` now runs before `msg.sender.call.value(...)()`. In the original code, an attacker's fallback function could call `withdrawAll()` again while its credit was still nonzero and drain the contract repeatedly.
+2. **The `nonReentrant` mutex.** It blocks any re-entry into `withdrawAll()` or `deposit()` while a withdrawal is in progress. This addresses the cross-function reentrancy warning on `credit`.
+3. **The `require(callResult)` check is kept.** If the transfer fails, the whole transaction reverts, including the state changes, so funds are not lost.
+
+### Alternative
+
+If you don't need to forward all gas, `msg.sender.transfer(oCredit);` is simpler. It forwards only 2300 gas, which prevents re-entrant logic in the recipient. However, it can break when the recipient is a contract with a costly fallback, so the pattern above is generally preferred.

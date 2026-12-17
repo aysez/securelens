@@ -1,0 +1,69 @@
+# Review of the Patch
+
+**The patch does remove the vulnerability.** The re-entrancy depended on `hasNoBalance` being checked while `tokenBalance[msg.sender]` was still `0` during the external call to `supportsToken()`. In the patched version, the balance is set to 20 before the external call. Any re-entrant `airDrop()` therefore fails `hasNoBalance`, and the whole transaction reverts. The attacker can never receive more than one airdrop.
+
+**However, the `nonReentrant` lock is unnecessary.** It adds a new storage variable and a new `require(!locked)` precondition on the function honest users call. The task asks not to add preconditions beyond what is needed to stop the attack. The checks-effects-interactions ordering alone is enough, because `hasNoBalance` already rejects the re-entrant call once the balance has been written. Removing the lock gives a smaller patch with the same behaviour for honest users and no extra check.
+
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract ModifierEntrancy {
+    mapping (address => uint) public tokenBalance;
+    string constant name = "Nu Token";
+
+    function airDrop() hasNoBalance supportsToken public {
+        tokenBalance[msg.sender] += 20;
+    }
+
+    // Checks-Effects-Interactions:
+    // The function body (the effect: crediting the balance) runs first,
+    // and the external call to msg.sender happens only afterwards.
+    // Any re-entrant call to airDrop() then fails hasNoBalance, because
+    // the caller's balance is already non-zero. That revert makes the
+    // whole transaction revert, so at most one airdrop per address is possible.
+    // If the caller does not support the token, the require fails and the
+    // balance update is rolled back as well.
+    modifier supportsToken() {
+        _;
+        require(keccak256(abi.encodePacked("Nu Token")) == Bank(msg.sender).supportsToken());
+    }
+
+    modifier hasNoBalance {
+        require(tokenBalance[msg.sender] == 0);
+        _;
+    }
+}
+
+contract Bank {
+    function supportsToken() external pure returns(bytes32) {
+        return(keccak256(abi.encodePacked("Nu Token")));
+    }
+}
+
+contract attack {
+    bool hasBeenCalled;
+    function supportsToken() external returns(bytes32) {
+        if(!hasBeenCalled) {
+            hasBeenCalled = true;
+            ModifierEntrancy(msg.sender).airDrop();
+        }
+        return(keccak256(abi.encodePacked("Nu Token")));
+    }
+    function call(address token) public {
+        ModifierEntrancy(token).airDrop();
+    }
+}
+```
+
+# Expected Regression-Test Results
+
+| Scenario | Result |
+|---|---|
+| Honest `Bank`-like caller calls `airDrop()` once | Succeeds, `tokenBalance == 20` |
+| Same caller calls `airDrop()` again | Reverts (`hasNoBalance`), as in the original |
+| Caller whose `supportsToken()` returns a wrong hash | Reverts, balance stays `0` |
+| `attack.call(token)` | Inner re-entrant `airDrop()` fails `hasNoBalance`, so the whole transaction reverts and the attacker's balance stays `0` (never `40`) |
+
+**A note for your benchmark:** the canonical SmartBugs `ModifierEntrancy` places the external check before `_;` in `supportsToken`, and that ordering is what makes it exploitable. The "original" shown here already has `_;` first. If your test harness uses the canonical version, the fix above is exactly the change needed: move `_;` before the `require` in `supportsToken`.

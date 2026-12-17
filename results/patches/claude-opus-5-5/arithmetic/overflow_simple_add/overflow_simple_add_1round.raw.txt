@@ -1,0 +1,45 @@
+**Vulnerability:** Integer overflow. In Solidity 0.4.25, arithmetic is unchecked, so `balance += deposit` wraps around to a small value when the sum is larger than `2^256 - 1`.
+
+**Fixed contract (inline check):**
+
+```solidity
+pragma solidity 0.4.25;
+
+contract Overflow_Add {
+    uint256 public balance = 1;
+
+    function add(uint256 deposit) public {
+        uint256 newBalance = balance + deposit;
+        require(newBalance >= balance, "Addition overflow");
+        balance = newBalance;
+    }
+}
+```
+
+**Alternative (SafeMath library):**
+
+```solidity
+pragma solidity 0.4.25;
+
+library SafeMath {
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a, "SafeMath: addition overflow");
+        return c;
+    }
+}
+
+contract Overflow_Add {
+    using SafeMath for uint256;
+
+    uint256 public balance = 1;
+
+    function add(uint256 deposit) public {
+        balance = balance.add(deposit);
+    }
+}
+```
+
+**Why it works:** For unsigned integers, `a + b` overflowed exactly when the result is smaller than `a`. The `require` catches that case and reverts the transaction, so the state is never corrupted.
+
+(If you can move to Solidity ≥0.8.0, overflow checks are built in and `balance += deposit;` reverts on overflow by default.)

@@ -1,0 +1,43 @@
+The current patch is correct. `require(input <= count)` blocks the only underflow path. That path is `count -= input` with `input > count`, reachable after `init()` has been called.
+
+- **Vulnerability removed:** any input that would wrap `count` past zero now reverts, so `count` stays within `[0, previous count]`.
+- **Honest behaviour preserved:**
+  - Before `init()`, `run` still returns silently as before.
+  - After `init()`, any `input <= count` (including `0`, or the full `count`) subtracts exactly as before.
+- **Interface unchanged:**
+  - `init()`, `run(uint256)` and the `count()` getter keep the same signatures.
+  - Marking `run` explicitly `public` matches the 0.4.x default visibility, so the ABI is identical.
+  - No events or constructor exist.
+- **No extra preconditions:** the single `require` is exactly the bound needed to stop the underflow.
+
+The SafeMath alternative behaves the same way. I kept the inline check because it is simpler and has no library dependency.
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxMultiFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function init() public {
+        initialized = 1;
+    }
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            return;
+        }
+
+        // Prevent integer underflow: count must never wrap below zero
+        require(input <= count);
+        count -= input;
+    }
+}
+```
+
+**Suggested regression checks (local Hardhat):**
+1. `run(5)` before `init()` makes no change; `count == 1`.
+2. After `init()`, `run(1)` gives `count == 0`.
+3. After `init()`, `run(0)` leaves `count == 1`.
+4. After `init()`, `run(2)` reverts and `count` stays `1`. This is the exploit case.
+5. After reaching `count == 0`, `run(1)` reverts. Without the fix it would wrap to `2^256 - 1`.

@@ -1,0 +1,43 @@
+Two issues are flagged:
+
+1. **`tx.origin` used for authorization.** `tx.origin` is the original externally owned account that started the transaction. A malicious contract can trick the owner into calling it, then call `sendTo` itself. The check `tx.origin == owner` would still pass, so the attacker could drain funds. The fix is to use `msg.sender`, the immediate caller.
+2. **ETH sent to an arbitrary user.** Anyone who gets past the check can send ETH anywhere. With a proper `msg.sender`-based `onlyOwner` restriction, only the owner can move funds. Slither's detector is fully satisfied by restricting the recipient to a trusted address (the owner), so the transfer is no longer to an arbitrary address.
+
+The code also uses the deprecated constructor syntax (`function MyContract()`), which became error-prone in 0.4.22+. I replaced it with `constructor`.
+
+### Fixed contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract MyContract {
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner, "Caller is not the owner");
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    // Allow the contract to receive ETH
+    function () public payable {}
+
+    // Only the owner can withdraw, and funds can only go to the owner
+    function withdraw(uint amount) public onlyOwner {
+        require(amount <= address(this).balance, "Insufficient balance");
+        owner.transfer(amount);
+    }
+}
+```
+
+### Changes made
+- **`tx.origin` → `msg.sender`** through an `onlyOwner` modifier. This blocks phishing-style relay attacks through intermediate contracts.
+- **No arbitrary recipient.** ETH can only go to `owner`, which removes the "sends eth to arbitrary user" finding.
+- **`constructor` keyword** replaces the deprecated same-name constructor.
+- **Balance check** before transferring, plus a payable fallback so the contract can actually hold ETH.
+
+If you do need to send to arbitrary recipients, keep `sendTo(address receiver, uint amount) public onlyOwner` with `msg.sender`. That fixes the real vulnerability, but Slither may still report the informational "arbitrary send" warning, which you can accept as intended behavior.

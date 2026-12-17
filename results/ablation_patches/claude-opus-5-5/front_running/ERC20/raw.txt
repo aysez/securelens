@@ -1,0 +1,176 @@
+## Review of the current patch
+
+The patch does **not** remove the vulnerability. It adds `increaseAllowance` and `decreaseAllowance`, but `approve` still overwrites any existing allowance with a new value.
+
+That leaves the classic approve race open (SWC-114, transaction order dependence):
+
+1. Alice has approved Bob for N tokens.
+2. Alice sends `approve(Bob, M)` to change the allowance.
+3. Bob sees the pending transaction and front-runs it with `transferFrom(Alice, Bob, N)`.
+4. Alice's `approve` is mined, setting the allowance to M.
+5. Bob spends M more, taking N + M in total.
+
+Adding safer helper functions does not help if the unsafe path remains.
+
+## Fix
+
+`approve` must not be able to change an allowance directly from one non-zero value to another non-zero value. An allowance can be:
+
+* set when the current allowance is 0, or
+* reset to 0.
+
+To change a non-zero allowance, the user either:
+
+* calls `approve(spender, 0)`, checks how much was spent, and then calls `approve(spender, M)`, or
+* uses `increaseAllowance` / `decreaseAllowance`. These adjust the allowance relative to its current value, so they are not affected by the race.
+
+This is the only new precondition, and it is exactly what is needed to stop the attack. All other functions keep their behaviour and interface.
+
+```solidity
+pragma solidity ^0.4.24;
+
+library SafeMath {
+
+    function mul(uint256 a, uint256 b) internal pure returns (uint256) {
+        if (a == 0) {
+            return 0;
+        }
+        uint256 c = a * b;
+        require(c / a == b);
+        return c;
+    }
+
+    function div(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b > 0);
+        uint256 c = a / b;
+        return c;
+    }
+
+    function sub(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b <= a);
+        uint256 c = a - b;
+        return c;
+    }
+
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a);
+        return c;
+    }
+
+    function mod(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b != 0);
+        return a % b;
+    }
+}
+
+contract ERC20 {
+
+    event Transfer(address indexed from, address indexed to, uint256 value);
+    event Approval(address indexed owner, address indexed spender, uint256 value);
+
+    using SafeMath for uint256;
+
+    mapping (address => uint256) private _balances;
+    mapping (address => mapping (address => uint256)) private _allowed;
+
+    uint256 private _totalSupply;
+
+    constructor(uint256 totalSupply) public {
+        _totalSupply = totalSupply;
+        _balances[msg.sender] = totalSupply;
+    }
+
+    function balanceOf(address owner) public view returns (uint256) {
+        return _balances[owner];
+    }
+
+    function allowance(address owner, address spender) public view returns (uint256) {
+        return _allowed[owner][spender];
+    }
+
+    function transfer(address to, uint256 value) public returns (bool) {
+        require(value <= _balances[msg.sender]);
+        require(to != address(0));
+
+        _balances[msg.sender] = _balances[msg.sender].sub(value);
+        _balances[to] = _balances[to].add(value);
+        emit Transfer(msg.sender, to, value);
+        return true;
+    }
+
+    /**
+     * FIX (SWC-114 / front-running on approve):
+     * An allowance may only be set from zero, or reset to zero.
+     * A direct non-zero -> non-zero change is rejected, because a spender
+     * could front-run it and spend both the old and the new allowance.
+     * To change a non-zero allowance, first approve 0, or use
+     * increaseAllowance / decreaseAllowance.
+     */
+    function approve(address spender, uint256 value) public returns (bool) {
+        require(spender != address(0));
+        require(value == 0 || _allowed[msg.sender][spender] == 0);
+
+        _allowed[msg.sender][spender] = value;
+        emit Approval(msg.sender, spender, value);
+        return true;
+    }
+
+    /**
+     * Race-free way to raise an allowance (relative change).
+     */
+    function increaseAllowance(address spender, uint256 addedValue) public returns (bool) {
+        require(spender != address(0));
+
+        _allowed[msg.sender][spender] = _allowed[msg.sender][spender].add(addedValue);
+        emit Approval(msg.sender, spender, _allowed[msg.sender][spender]);
+        return true;
+    }
+
+    /**
+     * Race-free way to lower an allowance (relative change).
+     * If the spender already spent part of it, this reverts on underflow
+     * instead of granting fresh allowance.
+     */
+    function decreaseAllowance(address spender, uint256 subtractedValue) public returns (bool) {
+        require(spender != address(0));
+
+        _allowed[msg.sender][spender] = _allowed[msg.sender][spender].sub(subtractedValue);
+        emit Approval(msg.sender, spender, _allowed[msg.sender][spender]);
+        return true;
+    }
+
+    function transferFrom(address from, address to, uint256 value) public returns (bool) {
+        require(value <= _balances[from]);
+        require(value <= _allowed[from][msg.sender]);
+        require(to != address(0));
+
+        _balances[from] = _balances[from].sub(value);
+        _balances[to] = _balances[to].add(value);
+        _allowed[from][msg.sender] = _allowed[from][msg.sender].sub(value);
+        emit Transfer(from, to, value);
+        return true;
+    }
+}
+```
+
+### What changed compared with the original and the previous patch
+
+| Area | Change |
+|---|---|
+| `approve` | Added `require(value == 0 \|\| _allowed[msg.sender][spender] == 0)`. This removes the non-zero → non-zero overwrite that the attack relies on. |
+| `increaseAllowance` / `decreaseAllowance` | Kept as race-free ways to adjust an allowance. They are additions only; no existing function changed. |
+| Constructor | Same single `uint256` parameter as the original. It also records `_totalSupply` (which the original left at 0) and does not emit an extra event, so observable behaviour stays close to the original. |
+| `transfer`, `transferFrom`, `balanceOf`, `allowance`, events | Unchanged. |
+
+### Behaviour the regression tests should confirm
+
+* **Honest use still works:**
+  * `approve(spender, X)` from a zero allowance succeeds.
+  * `transferFrom` within the allowance succeeds and reduces the allowance.
+  * `approve(spender, 0)` always succeeds.
+  * Reset-then-set (`0` then `M`) works.
+  * `increaseAllowance` and `decreaseAllowance` work.
+* **The attack is blocked:**
+  * With an allowance of N, `approve(spender, M)` with M ≠ 0 reverts. The front-run scenario therefore cannot leave the spender with a fresh M on top of the N already spent.
+  * After the spender front-runs and spends N, the owner's `decreaseAllowance(spender, N)` reverts on underflow instead of silently granting a new allowance.

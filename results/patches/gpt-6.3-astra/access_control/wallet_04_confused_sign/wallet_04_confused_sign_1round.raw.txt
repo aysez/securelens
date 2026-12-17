@@ -1,0 +1,45 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address creator;
+
+    mapping(address => uint256) balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        require(msg.value > 0);
+        require(balances[msg.sender] + msg.value > balances[msg.sender]);
+
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount > 0);
+        require(amount <= balances[msg.sender]);
+
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(creator == msg.sender);
+        require(to != address(0));
+
+        to.transfer(address(this).balance);
+    }
+}
+```
+
+**Vulnerabilities fixed**
+
+- **Incorrect withdrawal condition** — Changed `>=` to `<=` to prevent withdrawals exceeding the caller’s balance.
+- **Integer underflow** — Validates sufficient balance before subtraction.
+- **Reentrancy risk** — Updates the balance before transferring Ether, following the Checks-Effects-Interactions pattern.
+- **Deposit validation** — Replaced `assert` with `require` and retained overflow protection.
+- **Zero-address migration** — Prevents transferring funds to the zero address.
+
+**Note:** The original creator-only migration functionality is preserved. The creator can still transfer all deposited funds, which remains a centralization risk.

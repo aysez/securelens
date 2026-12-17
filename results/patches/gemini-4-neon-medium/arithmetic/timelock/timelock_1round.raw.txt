@@ -1,0 +1,46 @@
+### Vulnerability
+The contract is vulnerable to an **integer overflow** in `increaseLockTime` (and unchecked arithmetic in `deposit`) because Solidity `< 0.8.0` does not automatically check for arithmetic overflows.
+
+An attacker can pass a large `_secondsToIncrease` value (e.g., `2**256 - lockTime[msg.sender]`) to `increaseLockTime`, causing `lockTime[msg.sender]` to wrap around to `0` (or a value less than `now`), bypassing the time lock and allowing immediate withdrawal via `withdraw()`. Additionally, calling `deposit()` after extending the lock time would previously overwrite a longer `lockTime` back to `now + 1 weeks`.
+
+### Fixed Contract
+Using a `SafeMath` library prevents integer overflows by reverting when `a + b` wraps around:
+
+```solidity
+pragma solidity ^0.4.10;
+
+library SafeMath {
+    function add(uint a, uint b) internal constant returns (uint) {
+        uint c = a + b;
+        require(c >= a);
+        return c;
+    }
+}
+
+contract TimeLock {
+    using SafeMath for uint;
+
+    mapping(address => uint) public balances;
+    mapping(address => uint) public lockTime;
+
+    function deposit() public payable {
+        balances[msg.sender] = balances[msg.sender].add(msg.value);
+        uint newLockTime = now.add(1 weeks);
+        if (newLockTime > lockTime[msg.sender]) {
+            lockTime[msg.sender] = newLockTime;
+        }
+    }
+
+    function increaseLockTime(uint _secondsToIncrease) public {
+        lockTime[msg.sender] = lockTime[msg.sender].add(_secondsToIncrease);
+    }
+
+    function withdraw() public {
+        require(balances[msg.sender] > 0);
+        require(now > lockTime[msg.sender]);
+        uint transferValue = balances[msg.sender];
+        balances[msg.sender] = 0;
+        msg.sender.transfer(transferValue);
+    }
+}
+```

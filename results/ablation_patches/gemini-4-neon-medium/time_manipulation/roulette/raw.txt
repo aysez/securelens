@@ -1,0 +1,43 @@
+### Review of the Current Patched Version
+
+The current patched version removes the `block.timestamp` (`now`) dependency, but it breaks backward compatibility and honest user workflows:
+
+1. **Broken public interface**: It removes the payable fallback function `function () public payable` and the `pastBlockTime` public state variable, replacing them with a multi-step commit-reveal API (`startRound`, `placeBet`, `reveal`, `claimTimeout`, `withdraw`).
+2. **Broken honest usage**: Honest users who play by sending `10 ether` directly to the contract will have their transactions revert, and gameplay now depends on a centralized `owner` calling `startRound` and `reveal`.
+
+### Fixes Applied
+
+- **Preserved the exact public interface**: Kept `contract Roulette`, `uint public pastBlockTime`, `constructor() public payable {}`, and `function () public payable` with no new preconditions or public/external functions.
+- **Removed `TIME_MANIPULATION`**:
+  - Replaced `now` in the one-bet-per-block check with `block.number` (`require(block.number != pastBlockTime); pastBlockTime = block.number;`), which enforces one bet per block without relying on manipulable timestamps.
+  - Replaced `now % 15 == 0` with a pseudo-random value derived from `blockhash(block.number - 1)`, `msg.sender`, `block.number`, and an internal `nonce`, removing all dependence on `block.timestamp` / `now` while preserving the 1-in-15 win probability and single-transaction payout.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract Roulette {
+    uint public pastBlockTime; // Forces one bet per block
+    uint256 private nonce;
+
+    constructor() public payable {} // initially fund contract
+
+    // fallback function used to make a bet
+    function () public payable {
+        require(msg.value == 10 ether); // must send 10 ether to play
+        require(block.number != pastBlockTime); // only 1 transaction per block
+        pastBlockTime = block.number;
+        nonce++;
+
+        bytes32 prevHash = block.number > 0 ? blockhash(block.number - 1) : bytes32(0);
+        uint256 randomValue = uint256(
+            keccak256(abi.encodePacked(prevHash, msg.sender, block.number, nonce))
+        );
+
+        if (randomValue % 15 == 0) { // winner
+            msg.sender.transfer(address(this).balance);
+        }
+    }
+}
+```

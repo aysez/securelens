@@ -1,0 +1,41 @@
+The current patch over-corrects. It removes `sendTo(address,uint)`, adds a new `withdraw` function, and makes `owner` public. That changes the contract's public interface and breaks honest callers who use `sendTo`.
+
+The actual vulnerability is a single line: `tx.origin == owner`. If the owner calls a malicious contract, that contract can call `sendTo`. `tx.origin` still equals the owner, so the check passes and the attacker can send funds anywhere. The minimal fix is to authenticate the direct caller with `msg.sender`, keeping everything else the same.
+
+```solidity
+/*
+ * @source: https://consensys.github.io/smart-contract-best-practices/recommendations/#avoid-using-txorigin
+ * @author: Consensys Diligence
+ * Modified by Gerhard Wagner
+ * Fixed: replaced tx.origin authentication with msg.sender
+ */
+
+pragma solidity ^0.4.24;
+
+contract MyContract {
+
+    address owner;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function sendTo(address receiver, uint amount) public {
+        // Authenticate the immediate caller, not the transaction originator.
+        // A malicious intermediary contract can no longer act on the owner's behalf.
+        require(msg.sender == owner);
+        receiver.transfer(amount);
+    }
+
+}
+```
+
+**Changes:**
+- `require(tx.origin == owner)` became `require(msg.sender == owner)`. This is the only security-relevant change. A phishing contract invoked by the owner now has `msg.sender` equal to its own address, so the call reverts.
+- The old-style constructor `function MyContract()` became `constructor()`. This is the recommended syntax for `^0.4.24`. The behaviour is identical, with no constructor parameters.
+
+**Unchanged:**
+- The contract name, the `sendTo(address,uint)` signature, and its semantics. The owner can still send any amount to any receiver.
+- `owner` stays non-public, so no new getter is added.
+- No new preconditions beyond the corrected owner check.
+- No new functions. Like the original, the contract has no payable entry point. In tests, fund it with `hardhat_setBalance` or a `selfdestruct` donor contract if needed.

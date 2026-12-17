@@ -1,0 +1,44 @@
+The patched version correctly checks the low-level call's return value. But it also adds `require(tos[i] != address(0x0))`, which is a new precondition on an honest-user function and isn't needed to stop the unchecked-call issue. That check is removed below. Only the return-value check remains.
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract AirDropContract {
+
+    function AirDropContract() public {
+    }
+
+    modifier validAddress(address addr) {
+        require(addr != address(0x0));
+        require(addr != address(this));
+        _;
+    }
+
+    function transfer(address contract_address, address[] tos, uint[] vs)
+        public
+        validAddress(contract_address)
+        returns (bool)
+    {
+        require(tos.length > 0);
+        require(vs.length > 0);
+        require(tos.length == vs.length);
+
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+
+        for (uint i = 0; i < tos.length; i++) {
+            // Fix for UNCHECKED_LL_CALLS: check the low-level call result and
+            // revert the whole batch if any transfer fails, so the function
+            // never reports success for transfers that did not happen.
+            require(contract_address.call(id, msg.sender, tos[i], vs[i]));
+        }
+        return true;
+    }
+}
+```
+
+**Changes:**
+- **Vulnerability fix:** the result of `contract_address.call(...)` is wrapped in `require(...)`. A failed `transferFrom` now reverts the whole transaction instead of being silently ignored. `true` is returned only when every transfer succeeded.
+- **Removed the extra zero-recipient check.** It added a new precondition beyond what's needed for this fix. Honest users who succeeded before still succeed. Whether a zero-address recipient is allowed is now left to the token, as in the original.
+- The interface is unchanged: same contract name, constructor, the `transfer(address,address[],uint256[])` signature and the `bool` return.
+
+**Known limitation:** `call` only detects reverts. Tokens that return `false` instead of reverting are still not detected. Fully decoding the return value would break compatibility with tokens that return nothing, such as older USDT-style tokens. So the minimal revert-checking fix is used here.

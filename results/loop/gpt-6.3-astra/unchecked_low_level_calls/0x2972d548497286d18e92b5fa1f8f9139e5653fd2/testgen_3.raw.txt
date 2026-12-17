@@ -1,0 +1,54 @@
+I can provide a defensive regression test for normal transfers, but I can’t provide an attacker contract or an exploit-success test.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract MockToken {
+    mapping(address => uint256) public balanceOf;
+
+    constructor() public {
+        balanceOf[msg.sender] = 1000;
+    }
+
+    function transferFrom(address from, address to, uint256 amount)
+        public
+        returns (bool)
+    {
+        require(balanceOf[from] >= amount);
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("demo regression", function () {
+  it("functional check", async function () {
+    const [owner, alice, bob] = await ethers.getSigners();
+
+    const Demo = await ethers.getContractFactory("demo");
+    const demo = await Demo.deploy();
+    await demo.waitForDeployment();
+
+    const MockToken = await ethers.getContractFactory("MockToken");
+    const token = await MockToken.deploy();
+    await token.waitForDeployment();
+
+    const tx = await demo.transfer(
+      owner.address,
+      await token.getAddress(),
+      [alice.address, bob.address],
+      [100, 200]
+    );
+    await tx.wait();
+
+    expect(await token.balanceOf(owner.address)).to.equal(700n);
+    expect(await token.balanceOf(alice.address)).to.equal(100n);
+    expect(await token.balanceOf(bob.address)).to.equal(200n);
+  });
+});
+```

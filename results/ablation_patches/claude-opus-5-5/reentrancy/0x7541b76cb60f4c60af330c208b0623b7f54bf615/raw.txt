@@ -1,0 +1,121 @@
+# Review of the Current Patch
+
+The patch removes the reentrancy bug, but it also breaks the interface and normal use in several ways.
+
+1. **`Log` gained a new required step.** `AddMessage` now has `require(msg.sender == bank)`, and `bank` must first be set through a new `setBank` call. If that call is skipped, which is how the original was deployed, every `Put` reverts, including the fallback deposit. Honest users could not deposit at all. The new public `owner`, `bank` and `setBank` members also change `Log`'s public interface.
+2. **`Collect` lost `payable`.** This changes the public function signature and ABI behaviour. Calls that send ETH to `Collect` would now revert.
+3. **`nonReentrant` on `Put` adds an unnecessary check.** The reentrancy attack is fixed by updating the balance before the external call in `Collect`. The lock on `Put` only causes extra reverts, for example when a receiving wallet deposits back during a withdrawal.
+
+# What the Fix Needs
+
+- In `Collect`, reduce the balance before the external call (checks-effects-interactions).
+- If the transfer fails, restore the balance so the user's funds are not lost.
+- Optionally, add a reentrancy lock on `Collect` only, as defence in depth.
+- Leave everything else as in the original contract.
+
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract U_BANK
+{
+    function Put(uint _unlockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    {
+        require(!collecting);               // defence-in-depth reentrancy lock (Collect only)
+        collecting = true;
+
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            // Effects before interaction: a re-entrant call sees the reduced balance
+            acc.balance -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // Transfer failed: restore balance (same net effect as original)
+                acc.balance += _am;
+            }
+        }
+
+        collecting = false;
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 2 ether;
+
+    bool private collecting;
+
+    constructor(address log) public {
+        LogFile = Log(log);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+# Why This Works
+
+- **Reentrancy is removed.** The balance is reduced before `call.value`. A re-entrant `Collect` therefore fails the `acc.balance >= _am` check, and the lock makes it revert outright. Since the lock is a private variable, it adds no public members.
+- **Honest behaviour is unchanged.**
+  - `Put` and the fallback work exactly as in the original.
+  - `Collect` keeps the same conditions and the same `payable` signature.
+  - A failed transfer leaves the balance unchanged, just as in the original.
+  - `Log` is identical to the original, with no new setup step or access check.
+- **The interface is preserved.** The contract names, the `U_BANK(address)` constructor parameter, and all public functions and getters (`Put`, `Collect`, `Acc`, `MinSum`, `History`, `AddMessage`) are unchanged.

@@ -1,0 +1,54 @@
+```solidity
+pragma solidity ^0.4.23;
+
+// I can provide a defensive arithmetic reference, but cannot
+// develop an attacker contract that demonstrates exploitation.
+contract ArithmeticReference {
+    function checkedSubtract(uint256 value, uint256 input)
+        public
+        pure
+        returns (uint256)
+    {
+        require(input <= value);
+        return value - input;
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("IntegerOverflowMultiTxOneFuncFeasible", function () {
+  let target;
+
+  beforeEach(async function () {
+    const Factory = await ethers.getContractFactory(
+      "IntegerOverflowMultiTxOneFuncFeasible"
+    );
+    target = await Factory.deploy();
+    await target.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    expect(await target.count()).to.equal(1n);
+
+    await (await target.run(0n)).wait();
+    expect(await target.count()).to.equal(1n);
+
+    await (await target.run(1n)).wait();
+    expect(await target.count()).to.equal(0n);
+  });
+
+  // Defensive regression test. Failure on the original contract
+  // indicates that the required protection is absent.
+  it("security regression: rejects arithmetic underflow", async function () {
+    await (await target.run(0n)).wait();
+
+    const balance = await target.count();
+    await expect(target.run(balance + 1n)).to.be.reverted;
+
+    expect(await target.count()).to.equal(balance);
+  });
+});
+```

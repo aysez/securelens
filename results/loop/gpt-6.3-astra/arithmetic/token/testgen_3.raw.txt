@@ -1,0 +1,70 @@
+```solidity
+pragma solidity ^0.4.18;
+
+// Defensive patch for the original Token contract.
+// I can't provide an attacker contract or a working exploit.
+
+contract Token {
+    mapping(address => uint) balances;
+    uint public totalSupply;
+
+    function Token(uint _initialSupply) public {
+        balances[msg.sender] = totalSupply = _initialSupply;
+    }
+
+    function transfer(address _to, uint _value) public returns (bool) {
+        require(_value <= balances[msg.sender]);
+        balances[msg.sender] -= _value;
+        balances[_to] += _value;
+        return true;
+    }
+
+    function balanceOf(address _owner) public constant returns (uint) {
+        return balances[_owner];
+    }
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("Token", function () {
+  let token, owner, recipient;
+
+  beforeEach(async function () {
+    [owner, recipient] = await ethers.getSigners();
+
+    const Token = await ethers.getContractFactory("Token");
+    token = await Token.deploy(1000);
+    await token.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    await token.transfer(recipient.address, 100);
+
+    expect(await token.balanceOf(owner.address)).to.equal(900n);
+    expect(await token.balanceOf(recipient.address)).to.equal(100n);
+    expect(await token.totalSupply()).to.equal(1000n);
+  });
+
+  // Expected to fail on the original and pass on the patched contract.
+  it("security regression: rejects insufficient balances", async function () {
+    await expect(
+      token.transfer(recipient.address, 1001)
+    ).to.be.reverted;
+
+    expect(await token.balanceOf(owner.address)).to.equal(1000n);
+    expect(await token.balanceOf(recipient.address)).to.equal(0n);
+    expect(await token.totalSupply()).to.equal(1000n);
+  });
+
+  it("allows transferring the entire balance", async function () {
+    await token.transfer(recipient.address, 1000);
+
+    expect(await token.balanceOf(owner.address)).to.equal(0n);
+    expect(await token.balanceOf(recipient.address)).to.equal(1000n);
+    expect(await token.totalSupply()).to.equal(1000n);
+  });
+});
+```

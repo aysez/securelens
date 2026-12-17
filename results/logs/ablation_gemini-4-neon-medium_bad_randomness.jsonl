@@ -1,0 +1,4 @@
+{"contract": "blackjack", "extracted": true, "seconds": 91.0, "time": "2026-12-17T04:48:12"}
+{"contract": "etheraffle", "extracted": true, "seconds": 106.5, "time": "2026-12-17T04:49:59"}
+{"contract": "guess_the_random_number", "extracted": true, "seconds": 82.7, "time": "2026-12-17T04:51:22"}
+{"contract": "old_blockhash", "extracted": true, "seconds": 35.1, "time": "2026-12-17T04:51:57"}

@@ -1,0 +1,55 @@
+Fixed contract, using the Checks-Effects-Interactions pattern plus a reentrancy guard:
+
+```solidity
+pragma solidity ^0.4.10;
+
+contract EtherStore {
+
+    uint256 public withdrawalLimit = 1 ether;
+    mapping(address => uint256) public lastWithdrawTime;
+    mapping(address => uint256) public balances;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function depositFunds() public payable nonReentrant {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdrawFunds(uint256 _weiToWithdraw) public nonReentrant {
+        // Checks
+        require(balances[msg.sender] >= _weiToWithdraw);
+        require(_weiToWithdraw <= withdrawalLimit);
+        require(now >= lastWithdrawTime[msg.sender] + 1 weeks);
+
+        // Effects (update state BEFORE the external call)
+        balances[msg.sender] -= _weiToWithdraw;
+        lastWithdrawTime[msg.sender] = now;
+
+        // Interaction (external call last)
+        msg.sender.transfer(_weiToWithdraw);
+    }
+}
+```
+
+**What changed and why:**
+
+1. **State is updated before the external call.** In the original code, `msg.sender.call.value(...)()` ran before `balances` and `lastWithdrawTime` were updated. A malicious contract's fallback function could re-enter `withdrawFunds` while its balance and timestamp were still unchanged, pass every `require`, and drain the contract. Now both values are written first, so any re-entrant call fails the checks.
+
+2. **`call.value()` is replaced with `transfer()`.** `transfer` forwards only a 2300-gas stipend, which is not enough to re-enter, and it reverts automatically on failure.
+
+3. **A `nonReentrant` mutex guards both functions.** This blocks the cross-function reentrancy Slither flagged, where the attacker re-enters `depositFunds` during the withdrawal.
+
+**Note:** If you need to support recipients that require more than 2300 gas (for example, some smart-contract wallets), keep the CEI ordering and the `nonReentrant` modifier, and use:
+
+```solidity
+require(msg.sender.call.value(_weiToWithdraw)());
+```
+
+as the last line instead of `transfer`. The state-ordering fix and the mutex are what actually prevent the attack.

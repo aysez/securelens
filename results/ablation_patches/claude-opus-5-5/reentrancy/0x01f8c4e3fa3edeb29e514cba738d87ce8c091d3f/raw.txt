@@ -1,0 +1,124 @@
+## Review of the current patch
+
+The checks-effects-interactions reordering in `Collect` does fix the reentrancy bug. The patch also changes behaviour for honest users in ways the task forbids:
+
+| Change in the current patch | Problem | Fix |
+|---|---|---|
+| `onlyOwner` on `SetMinSum`, `SetLogFile`, `Initialized`, plus a new `owner` variable and constructor | Adds new preconditions to functions that are unrelated to the reentrancy bug. Callers other than the deployer now revert where the original succeeded. | Removed. These functions behave as in the original. |
+| `payable` removed from `Collect` | Changes the public interface. Calls to `Collect` that send ether now revert. | `payable` restored. |
+| `require(...)` checks in `Collect` | The original did nothing and succeeded when the checks failed. The patch reverts instead. | Restored the `if` guard, which is a no-op when the checks fail. |
+| `revert()` when the transfer fails | The original did not revert when the call failed. The balance simply stayed unchanged. | Restore the balance and return without logging. This matches the original outcome. |
+| `nonReentrant` lock | Not needed. Once the balance is debited before the external call, a reentrant call only sees the reduced balance. | Removed, so no extra precondition is added. |
+
+The fix needed to stop the attack is to debit the balance before the external call. With that change, the most an attacker can withdraw, in total, is the balance they actually have.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PERSONAL_BANK
+{
+    mapping (address=>uint256) public balances;   
+   
+    uint public MinSum = 1 ether;
+    
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+    
+    bool intitalized;
+    
+    function SetMinSum(uint _val)
+    public
+    {
+        if(intitalized)revert();
+        MinSum = _val;
+    }
+    
+    function SetLogFile(address _log)
+    public
+    {
+        if(intitalized)revert();
+        Log = LogFile(_log);
+    }
+    
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender]+= msg.value;
+        Log.AddMessage(msg.sender,msg.value,"Put");
+    }
+    
+    function Collect(uint _am)
+    public
+    payable
+    {
+        if(balances[msg.sender]>=MinSum && balances[msg.sender]>=_am)
+        {
+            // Effects: update state BEFORE the external call (fixes reentrancy)
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender,_am,"Collect");
+            }
+            else
+            {
+                // Transfer failed: restore balance (same net effect as original)
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() 
+    public 
+    payable
+    {
+        Deposit();
+    }
+    
+}
+
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Why this works
+
+- **Reentrancy is removed.** `balances[msg.sender]` is reduced before `call.value` runs. A reentrant `Collect` from the attacker's fallback function re-checks against the reduced balance. Total withdrawals therefore can never exceed the amount deposited. Underflow is impossible because `balances[msg.sender] >= _am` is checked first.
+- **Honest behaviour is preserved.**
+  - Deposits, the fallback function, the setup functions and the `MinSum` and `balances` getters are unchanged.
+  - A successful `Collect` still pays out, debits the balance and logs `"Collect"`.
+  - A failed transfer, or failed checks, still leaves the balance unchanged and does not revert, exactly as in the original.
+  - The public interface is identical, including `Collect` remaining `payable` and the contract having no explicit constructor.

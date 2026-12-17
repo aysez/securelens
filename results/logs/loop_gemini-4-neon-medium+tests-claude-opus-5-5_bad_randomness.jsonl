@@ -1,0 +1,5 @@
+{"model": "gemini-4-neon-medium", "contract": "blackjack", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:30:48"}
+{"model": "gemini-4-neon-medium", "contract": "blackjack", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:32:23"}
+{"model": "gemini-4-neon-medium", "contract": "guess_the_random_number", "phase": "repair", "iter": 0, "status": "ran", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:32:25"}
+{"model": "gemini-4-neon-medium", "contract": "guess_the_random_number", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:33:10"}
+{"model": "gemini-4-neon-medium", "contract": "old_blockhash", "phase": "repair", "iter": 0, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:33:12"}

@@ -1,0 +1,4 @@
+{"contract": "auction", "extracted": true, "seconds": 11.0, "time": "2026-12-17T03:42:27"}
+{"contract": "dos_address", "extracted": true, "seconds": 8.7, "time": "2026-12-17T03:42:36"}
+{"contract": "dos_number", "extracted": true, "seconds": 12.7, "time": "2026-12-17T03:42:48"}
+{"contract": "dos_simple", "extracted": true, "seconds": 7.9, "time": "2026-12-17T03:42:56"}

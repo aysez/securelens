@@ -1,0 +1,10 @@
+```solidity
+// I can help with defensive regression testing, but cannot provide
+// an attacker contract designed to demonstrate successful exploitation.
+```
+
+```javascript
+// The existing regression test correctly expresses the desired patched
+// behavior. Its failure on the original contract is expected.
+// Keep the revert assertion to verify that the repair handles failures.
+```

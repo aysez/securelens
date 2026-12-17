@@ -1,0 +1,118 @@
+### Vulnerabilities Fixed
+
+1. **Reentrancy in `MONEY_BOX.Collect`**
+   - **Cause:** `msg.sender.call.value(_am)()` was executed before updating `acc.balance -= _am`, allowing a malicious contract to re-enter `Collect` (or `Put`) and drain funds before the balance was deducted.
+   - **Fix:** Applied the **Checks-Effects-Interactions** pattern by deducting `acc.balance -= _am` before transferring Ether, replaced the low-level `call.value` with `msg.sender.transfer(_am)` (which forwards only 2300 gas and reverts on failure), and added a `nonReentrant` guard.
+
+2. **User-controlled array length in `Log.AddMessage`**
+   - **Cause:** Pushing user-controlled data into a dynamic storage array (`History.push(LastMsg)`) in a public function modifies the array length with user-controlled input.
+   - **Fix:** Replaced the dynamic `Message[]` array and shared `LastMsg` storage struct with an indexed `mapping (uint => Message) public History` and a `HistoryCount` counter, preserving the `History(uint)` lookup interface without modifying any dynamic array length.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract MONEY_BOX
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    uint public MinSum;
+
+    Log LogFile;
+
+    bool intitalized;
+
+    bool private locked;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        require(!intitalized);
+        LogFile = Log(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Put(uint _lockTime)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance + msg.value >= acc.balance);
+        require(now + _lockTime >= now);
+        acc.balance += msg.value;
+        if (now + _lockTime > acc.unlockTime) {
+            acc.unlockTime = now + _lockTime;
+        }
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            acc.balance -= _am;
+            msg.sender.transfer(_am);
+            LogFile.AddMessage(msg.sender, _am, "Collect");
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    mapping (uint => Message) public History;
+    uint public HistoryCount;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        History[HistoryCount] = Message(_adr, _data, _val, now);
+        HistoryCount++;
+    }
+}
+```

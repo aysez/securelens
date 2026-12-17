@@ -1,0 +1,24 @@
+The `forward` function allows any caller to execute an arbitrary `delegatecall` in the context of `Proxy`, enabling an attacker to overwrite storage (such as `owner`) or self-destruct the contract. Restricting `forward` to the contract `owner` with an `onlyOwner` modifier fixes the access control vulnerability.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+
+    address owner;
+
+    modifier onlyOwner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function forward(address callee, bytes _data) public onlyOwner {
+        require(callee.delegatecall(_data));
+    }
+
+}
+```

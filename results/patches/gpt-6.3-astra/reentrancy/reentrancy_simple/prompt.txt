@@ -1,0 +1,35 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.15;
+
+contract Reentrance {
+mapping (address => uint) userBalance;
+
+function getBalance(address u) constant returns(uint){
+return userBalance[u];
+}
+
+function addToBalance() payable{
+userBalance[msg.sender] += msg.value;
+}
+
+function withdrawBalance(){
+
+
+
+if( ! (msg.sender.call.value(userBalance[msg.sender])() ) ){
+throw;
+}
+userBalance[msg.sender] = 0;
+}
+}"
+Errors:
+- Reentrancy in Reentrance.withdrawBalance() (shared/reentrancy/reentrancy_simple.sol#20-28):
+	External calls:
+	- ! (msg.sender.call.value(userBalance[msg.sender])()) (shared/reentrancy/reentrancy_simple.sol#24)
+	State variables written after the call(s):
+	- userBalance[msg.sender] = 0 (shared/reentrancy/reentrancy_simple.sol#27)
+	Reentrance.userBalance (shared/reentrancy/reentrancy_simple.sol#10) can be used in cross function reentrancies:
+	- Reentrance.addToBalance() (shared/reentrancy/reentrancy_simple.sol#16-18)
+	- Reentrance.getBalance(address) (shared/reentrancy/reentrancy_simple.sol#12-14)
+	- Reentrance.withdrawBalance() (shared/reentrancy/reentrancy_simple.sol#20-28)
+

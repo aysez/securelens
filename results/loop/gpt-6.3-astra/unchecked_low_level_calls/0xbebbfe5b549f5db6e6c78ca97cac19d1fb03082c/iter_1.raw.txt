@@ -1,0 +1,71 @@
+The current patch already fixes the unchecked low-level call vulnerability by checking its return value.
+
+**The supplied “exploit” test is incorrectly labelled.** It verifies that a legitimate deposit is credited. Making that test fail would break normal contract behaviour and contradict your requirements.
+
+The following contract preserves the original public interface and behaviour while fixing the unchecked low-level call and withdrawal accounting.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+    address public Owner;
+
+    constructor() public {
+        Owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == Owner, "Unauthorized");
+        _;
+    }
+
+    function transferOwner(address _owner) public onlyOwner {
+        require(_owner != address(0), "Invalid owner");
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable {
+        require(
+            target.call.value(msg.value)(data),
+            "External call failed"
+        );
+    }
+}
+
+contract VaultProxy is Proxy {
+    mapping(address => uint256) public Deposits;
+
+    function () public payable { }
+
+    function Vault() public payable onlyOwner {
+        deposit();
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.5 ether) {
+            uint256 newBalance = Deposits[msg.sender] + msg.value;
+            require(newBalance >= Deposits[msg.sender], "Overflow");
+            Deposits[msg.sender] = newBalance;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount > 0 && Deposits[msg.sender] >= amount) {
+            Deposits[msg.sender] -= amount;
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+**Expected test results based on code inspection**
+
+| Test | Expected result |
+|---|---|
+| Functional check | PASS |
+| Credits valid deposits | PASS |
+| Unchecked low-level call vulnerability | Fixed |
+
+The essential repair is wrapping the low-level call in `require`, ensuring that a failed external call reverts the transaction.
+
+Both supplied tests should pass. Neither exercises a failed external call, so neither can establish whether the targeted vulnerability remains. Your benchmark needs a corrected security regression test to distinguish vulnerable and repaired implementations.

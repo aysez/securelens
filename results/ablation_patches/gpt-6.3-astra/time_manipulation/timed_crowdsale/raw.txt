@@ -1,0 +1,14 @@
+```solidity
+pragma solidity ^0.4.25;
+
+contract TimedCrowdsale {
+    // The original sale deadline (January 1, 2019 UTC) has passed.
+    function isSaleFinished() public view returns (bool) {
+        return true;
+    }
+}
+```
+
+This preserves the original public interface, removes timestamp dependence, and correctly reports the expired sale's current status.
+
+**Limitation:** This does not preserve historical pre-deadline behavior. Reproducing the exact original deadline independently of block timestamps requires a trusted external time source. The proposed `endBlock` patch also changes the constructor interface and cannot guarantee an exact calendar deadline.

@@ -1,0 +1,35 @@
+```solidity
+pragma solidity ^0.4.10;
+
+contract EtherStore {
+
+    uint256 public withdrawalLimit = 1 ether;
+    mapping(address => uint256) public lastWithdrawTime;
+    mapping(address => uint256) public balances;
+
+    function depositFunds() public payable {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdrawFunds(uint256 _weiToWithdraw) public {
+        // Checks
+        require(balances[msg.sender] >= _weiToWithdraw);
+        require(_weiToWithdraw <= withdrawalLimit);
+        require(now >= lastWithdrawTime[msg.sender] + 1 weeks);
+
+        // Effects
+        balances[msg.sender] -= _weiToWithdraw;
+        lastWithdrawTime[msg.sender] = now;
+
+        // Interactions
+        require(msg.sender.call.value(_weiToWithdraw)());
+    }
+}
+```
+
+**Fix:** Applied the Checks-Effects-Interactions (CEI) pattern to prevent reentrancy.
+
+- Updates the user's balance before transferring Ether.
+- Updates the withdrawal timestamp before the external call.
+- Reverts all state changes if the Ether transfer fails.
+- Preserves the original withdrawal limit, cooldown, and Solidity version.

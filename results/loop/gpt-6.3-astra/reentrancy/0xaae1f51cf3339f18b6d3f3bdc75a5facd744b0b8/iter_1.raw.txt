@@ -1,0 +1,105 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract DEP_BANK
+{
+    mapping(address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    function SetMinSum(uint _val)
+        public
+    {
+        if (intitalized) throw;
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+    {
+        if (intitalized) throw;
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+        public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+        public
+        payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        payable
+    {
+        if (balances[msg.sender] >= MinSum &&
+            balances[msg.sender] >= _am)
+        {
+            // Update accounting before transferring control.
+            balances[msg.sender] -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                balances[msg.sender] += _am;
+            }
+        }
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+The fix applies the **checks-effects-interactions** pattern while preserving the original public interface, zero-argument constructors, and withdrawal failure behavior. No new preconditions are introduced.
+
+Expected regression results:
+
+- **Functional check — PASS:** Normal deposits and withdrawals retain their original behavior.
+- **Exploit — FAIL:** The callback observes a balance of zero because the withdrawal amount has already been deducted.
+
+These results are based on code inspection. Tests were not executed, as requested.

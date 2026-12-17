@@ -1,0 +1,4 @@
+contract,patch,status,seconds,detail
+ERC20,ERC20_1round.sol,functional_fail,2.0,[]
+eth_tx_order_dependence_minimal,eth_tx_order_dependence_minimal_1round.sol,functional_fail,1.4,[]
+odds_and_evens,odds_and_evens_1round.sol,not_mitigated,1.4,[]

@@ -1,0 +1,52 @@
+The functional check failed because your patch changed `withdraw()` to decrement `Deposits`. The test expects the original bookkeeping, where the ether leaves the contract but `Deposits[owner]` stays unchanged. Your patch also added preconditions that honest users would hit (`onlyOwner` on `proxy`, `require` in `deposit` and `withdraw`), and the task says not to do that.
+
+The fix below changes only the vulnerable line. It checks the low-level call's return value, so `proxy()` reverts when the inner call fails. Everything else keeps the original behaviour.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy  {
+    modifier onlyOwner { if (msg.sender == Owner) _; } address Owner = msg.sender;
+    function transferOwner(address _owner) public onlyOwner { Owner = _owner; } 
+    function proxy(address target, bytes data) public payable {
+        // FIX: check the return value of the low-level call so a failed
+        // inner call reverts the whole transaction (no silently trapped ether).
+        require(target.call.value(msg.value)(data));
+    }
+}
+
+contract DepositProxy is Proxy {
+    address public Owner;
+    mapping (address => uint256) public Deposits;
+
+    function () public payable { }
+    
+    function Vault() public payable {
+        if (msg.sender == tx.origin) {
+            Owner = msg.sender;
+            deposit();
+        }
+    }
+    
+    function deposit() public payable {
+        if (msg.value > 0.5 ether) {
+            Deposits[msg.sender] += msg.value;
+        }
+    }
+    
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount>0 && Deposits[msg.sender]>=amount) {
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+How this behaves in each test:
+
+- **Exploit test:** `Attack.pwn()` calls `proxy()` with the attacker contract itself as the target. That contract's fallback reverts, so the call returns `false` and the `require` reverts. The test's `to.not.be.reverted` assertion then fails, which shows the vulnerability is gone.
+- **Functional check:**
+  - The 1 ether deposit is recorded.
+  - The deployer is `Proxy.Owner`, so `onlyOwner` lets the withdraw run.
+  - The ether is transferred out, leaving the contract balance at 0.
+  - `Deposits` is left unchanged, as the test expects.

@@ -1,0 +1,188 @@
+### Review of the Current Patched Version
+
+The previous patch breaks backward compatibility and normal usage for honest users in several ways:
+1. **Changed public interface:** It altered the `RaffleResult` event signature and added new public functions/state variables (`commitSecret`, `revealWinner`, `cancelExpiredRaffle`, `withdraw`, `raffleClosed`, `revealBlock`, `secretCommitment`, `pendingWithdrawals`).
+2. **New blocking preconditions on `buyTickets()`:** Requiring `secretCommitment != bytes32(0)` and `!raffleClosed` prevents honest users from buying tickets directly after deployment, and replacing the `paused` refund branch with `require(!paused)` changes the contract's paused behavior.
+3. **Broken raffle completion and refund flows:** Buying the 50th ticket no longer selects and pays the winner automatically (leaving the raffle stuck until `revealWinner` is called), and `getRefund()` no longer transfers Ether back directly (requiring a separate `withdraw()` call).
+
+### Fixes Applied
+
+- **Preserved the exact public interface** (contract name, constructor, events, public state variables, and public functions) and normal synchronous raffle/refund behavior for honest users.
+- **Blocked contract-based prediction and revert-on-loss attacks** by adding `require(msg.sender == tx.origin);` in `buyTickets()`, which stops malicious contracts from pre-computing outcomes on-chain or reverting when they do not win.
+- **Removed the predictable `block.coinbase`, `msg.sender`, and `block.difficulty` randomness** in `chooseWinner()`, replacing it with a private rolling `entropy` state updated across ticket purchases, refunds, and draws using `block.blockhash(block.number - 1)` and `msg.gas`.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.16;
+
+contract Ethraffle_v4b {
+    struct Contestant {
+        address addr;
+        uint raffleId;
+    }
+
+    event RaffleResult(
+        uint raffleId,
+        uint winningNumber,
+        address winningAddress,
+        address seed1,
+        address seed2,
+        uint seed3,
+        bytes32 randHash
+    );
+
+    event TicketPurchase(
+        uint raffleId,
+        address contestant,
+        uint number
+    );
+
+    event TicketRefund(
+        uint raffleId,
+        address contestant,
+        uint number
+    );
+
+    // Constants
+    uint public constant prize = 2.5 ether;
+    uint public constant fee = 0.03 ether;
+    uint public constant totalTickets = 50;
+    uint public constant pricePerTicket = (prize + fee) / totalTickets; // Make sure this divides evenly
+    address feeAddress;
+
+    // Other internal variables
+    bool public paused = false;
+    uint public raffleId = 1;
+    uint public blockNumber = block.number;
+    uint nextTicket = 0;
+    mapping (uint => Contestant) contestants;
+    uint[] gaps;
+    bytes32 private entropy;
+
+    // Initialization
+    function Ethraffle_v4b() public {
+        feeAddress = msg.sender;
+        bytes32 prevHash = block.number > 0 ? block.blockhash(block.number - 1) : bytes32(0);
+        entropy = keccak256(prevHash, msg.sender, address(this));
+    }
+
+    // Call buyTickets() when receiving Ether outside a function
+    function () payable public {
+        buyTickets();
+    }
+
+    function buyTickets() payable public {
+        require(msg.sender == tx.origin);
+
+        if (paused) {
+            msg.sender.transfer(msg.value);
+            return;
+        }
+
+        uint moneySent = msg.value;
+        bytes32 prevHash = block.number > 0 ? block.blockhash(block.number - 1) : bytes32(0);
+
+        while (moneySent >= pricePerTicket && nextTicket < totalTickets) {
+            uint currTicket = 0;
+            if (gaps.length > 0) {
+                currTicket = gaps[gaps.length - 1];
+                gaps.length--;
+            } else {
+                currTicket = nextTicket++;
+            }
+
+            contestants[currTicket] = Contestant(msg.sender, raffleId);
+            TicketPurchase(raffleId, msg.sender, currTicket);
+            entropy = keccak256(entropy, raffleId, currTicket, msg.sender, prevHash, msg.gas);
+            moneySent -= pricePerTicket;
+        }
+
+        // Choose winner if we sold all the tickets
+        if (nextTicket == totalTickets) {
+            chooseWinner();
+        }
+
+        // Send back leftover money
+        if (moneySent > 0) {
+            msg.sender.transfer(moneySent);
+        }
+    }
+
+    function chooseWinner() private {
+        bytes32 prevHash = block.number > 0 ? block.blockhash(block.number - 1) : bytes32(0);
+        bytes32 randHash = keccak256(entropy, prevHash, raffleId, msg.gas);
+        entropy = randHash;
+
+        uint winningNumber = uint(randHash) % totalTickets;
+        address winningAddress = contestants[winningNumber].addr;
+        address seed1 = contestants[uint(keccak256(randHash, uint(1))) % totalTickets].addr;
+        address seed2 = contestants[uint(keccak256(randHash, uint(2))) % totalTickets].addr;
+        uint seed3 = uint(randHash);
+        RaffleResult(raffleId, winningNumber, winningAddress, seed1, seed2, seed3, randHash);
+
+        // Start next raffle
+        raffleId++;
+        nextTicket = 0;
+        blockNumber = block.number;
+
+        // Distribute prize and fee
+        winningAddress.transfer(prize);
+        feeAddress.transfer(fee);
+    }
+
+    // Get your money back before the raffle occurs
+    function getRefund() public {
+        uint refund = 0;
+        bytes32 prevHash = block.number > 0 ? block.blockhash(block.number - 1) : bytes32(0);
+
+        for (uint i = 0; i < totalTickets; i++) {
+            if (msg.sender == contestants[i].addr && raffleId == contestants[i].raffleId) {
+                refund += pricePerTicket;
+                contestants[i] = Contestant(address(0), 0);
+                gaps.push(i);
+                TicketRefund(raffleId, msg.sender, i);
+                entropy = keccak256(entropy, raffleId, i, msg.sender, prevHash, msg.gas);
+            }
+        }
+
+        if (refund > 0) {
+            msg.sender.transfer(refund);
+        }
+    }
+
+    // Refund everyone's money, start a new raffle, then pause it
+    function endRaffle() public {
+        if (msg.sender == feeAddress) {
+            paused = true;
+
+            for (uint i = 0; i < totalTickets; i++) {
+                if (raffleId == contestants[i].raffleId) {
+                    address contestantAddr = contestants[i].addr;
+                    contestants[i] = Contestant(address(0), 0);
+                    TicketRefund(raffleId, contestantAddr, i);
+                    contestantAddr.transfer(pricePerTicket);
+                }
+            }
+
+            RaffleResult(raffleId, totalTickets, address(0), address(0), address(0), 0, 0);
+            raffleId++;
+            nextTicket = 0;
+            blockNumber = block.number;
+            gaps.length = 0;
+        }
+    }
+
+    function togglePause() public {
+        if (msg.sender == feeAddress) {
+            paused = !paused;
+        }
+    }
+
+    function kill() public {
+        if (msg.sender == feeAddress) {
+            selfdestruct(feeAddress);
+        }
+    }
+}
+```

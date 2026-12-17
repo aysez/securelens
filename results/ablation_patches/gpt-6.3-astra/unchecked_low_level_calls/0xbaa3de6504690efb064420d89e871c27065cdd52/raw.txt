@@ -1,0 +1,57 @@
+```solidity
+pragma solidity ^0.4.23;
+
+contract Proxy {
+    address public Owner;
+
+    constructor() public {
+        Owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        if (msg.sender == Owner) _;
+    }
+
+    function transferOwner(address _owner) public onlyOwner {
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable {
+        require(target.call.value(msg.value)(data));
+    }
+}
+
+contract VaultProxy is Proxy {
+    mapping(address => uint256) public Deposits;
+
+    function () public payable {
+    }
+
+    function Vault() public payable {
+        if (msg.sender == tx.origin) {
+            deposit();
+        }
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.25 ether) {
+            uint256 newBalance = Deposits[msg.sender] + msg.value;
+            require(newBalance >= Deposits[msg.sender]);
+            Deposits[msg.sender] = newBalance;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount > 0 && Deposits[msg.sender] >= amount) {
+            Deposits[msg.sender] -= amount;
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+The corrected contract checks the low-level call's return value and reverts if it fails, eliminating the reported `UNCHECKED_LL_CALLS` vulnerability.
+
+It restores unrestricted proxy access, the original payable fallback behavior, and the original deposit threshold behavior without introducing unnecessary reverts. It also retains the patched contract's unified ownership, overflow protection, and withdrawal accounting.
+
+The `Vault()` function retains its deposit behavior without allowing arbitrary callers to overwrite ownership.

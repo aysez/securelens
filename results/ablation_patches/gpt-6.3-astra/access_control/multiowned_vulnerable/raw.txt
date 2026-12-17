@@ -1,0 +1,47 @@
+The minimal fix is to add `onlyOwner` to `newOwner`. The additional restrictions on reassigning existing owners and deleting the root owner are removed to preserve the original behavior.
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract MultiOwnable {
+    address public root;
+    mapping(address => address) public owners;
+
+    constructor() public {
+        root = msg.sender;
+        owners[root] = root;
+    }
+
+    modifier onlyOwner() {
+        require(owners[msg.sender] != address(0));
+        _;
+    }
+
+    function newOwner(address _owner) external onlyOwner returns (bool) {
+        require(_owner != address(0));
+        owners[_owner] = msg.sender;
+        return true;
+    }
+
+    function deleteOwner(address _owner) external onlyOwner returns (bool) {
+        require(
+            owners[_owner] == msg.sender ||
+            (owners[_owner] != address(0) && msg.sender == root)
+        );
+
+        delete owners[_owner];
+        return true;
+    }
+}
+
+contract TestContract is MultiOwnable {
+    function withdrawAll() public onlyOwner {
+        msg.sender.transfer(address(this).balance);
+    }
+
+    function() external payable {
+    }
+}
+```
+
+The fix prevents unauthorized accounts from granting ownership while preserving the original ownership operations, withdrawal behavior, and public interface.

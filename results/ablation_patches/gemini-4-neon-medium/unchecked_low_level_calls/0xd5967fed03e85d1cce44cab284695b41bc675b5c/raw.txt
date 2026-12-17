@@ -1,0 +1,41 @@
+### Review of the Current Patched Version
+
+The current patch (`require(caddress.call(id, from, _tos[i], v));`) checks whether the low-level `CALL` opcode reverted, which fixes the primary unchecked low-level call issue when `transferFrom` reverts.
+
+However, a low-level `call` still returns `true` if the target ERC-20 `transferFrom` executes without reverting and returns `false` (which is valid ERC-20 behavior for a failed transfer). In that case, `transfer` would silently continue and return `true` despite the token transfer failing.
+
+To handle both reverting calls and `false` boolean return values—while still remaining compatible with non-standard ERC-20 tokens whose `transferFrom` returns no data—we should check both the low-level call's `success` flag and any returned ABI-encoded boolean data.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract demo {
+    function transfer(address from, address caddress, address[] _tos, uint v) public returns (bool) {
+        require(_tos.length > 0);
+        bytes4 id = bytes4(keccak256("transferFrom(address,address,uint256)"));
+        for (uint i = 0; i < _tos.length; i++) {
+            bool success = caddress.call(id, from, _tos[i], v);
+            require(success);
+            bool callReturnedFalse = false;
+            assembly {
+                let size := returndatasize()
+                if gt(size, 0) {
+                    if lt(size, 32) {
+                        callReturnedFalse := 1
+                    }
+                    if iszero(lt(size, 32)) {
+                        returndatacopy(0, 0, 32)
+                        if iszero(mload(0)) {
+                            callReturnedFalse := 1
+                        }
+                    }
+                }
+            }
+            require(!callReturnedFalse);
+        }
+        return true;
+    }
+}
+```

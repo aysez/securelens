@@ -1,0 +1,18 @@
+```solidity
+pragma solidity 0.4.25;
+
+contract Overflow_Add {
+    uint256 public balance = 1;
+
+    function add(uint256 deposit) public {
+        require(deposit <= uint256(-1) - balance, "Integer overflow");
+        balance += deposit;
+    }
+}
+```
+
+The existing patch already prevents integer overflow and preserves normal behavior.
+
+**The issue is in the test harness.** The tests deploy `Overflow_Add_Safe` instead of `Overflow_Add`. Additionally, the security regression test explicitly expects a revert, so its passing indicates successful overflow prevention.
+
+Change the factory selection to `ethers.getContractFactory("Overflow_Add")` to test the actual patched contract.

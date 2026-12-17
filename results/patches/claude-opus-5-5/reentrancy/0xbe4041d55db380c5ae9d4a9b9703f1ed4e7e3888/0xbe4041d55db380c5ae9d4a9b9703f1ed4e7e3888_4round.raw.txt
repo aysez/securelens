@@ -1,0 +1,144 @@
+The contract has two problems:
+
+1. **Reentrancy in `Collect`:** it sends Ether with `msg.sender.call.value(_am)()` before it lowers `acc.balance`. A malicious contract can call back into `Collect` (or `Put`) while the call is still running and withdraw the same balance again and again.
+2. **Anyone can write to the log:** `Log.AddMessage` is public, so anyone can grow `History` without limit. `SetLogFile`, `SetMinSum` and `Initialized` also have no access control. Anyone can set them before initialization, and that includes pointing `LogFile` at a malicious contract. That trick is common in honeypots like this one.
+
+### Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract MONEY_BOX
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    uint public MinSum;
+
+    Log LogFile;
+
+    address public owner;
+
+    bool intitalized;
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function MONEY_BOX()
+    public
+    {
+        owner = msg.sender;
+        // The contract makes its own log, so only this contract can write to it
+        LogFile = new Log();
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Put(uint _lockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+
+        // overflow checks
+        require(acc.balance + msg.value >= acc.balance);
+        require(now + _lockTime >= now);
+
+        acc.balance += msg.value;
+        if(now + _lockTime > acc.unlockTime) acc.unlockTime = now + _lockTime;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+
+        // Interaction: if the call fails, revert everything (balance is restored)
+        require(msg.sender.call.value(_am)());
+
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    address public owner;
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function Log()
+    public
+    {
+        owner = msg.sender;   // the MONEY_BOX contract that deployed this log
+    }
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+### What changed
+- **Reentrancy:** `Collect` now lowers `acc.balance` before the external call (checks, then effects, then interactions). If the call fails, `require` reverts the whole transaction, so the balance comes back. A reentrant call sees the already-reduced balance and can't withdraw twice. I also removed `payable` from `Collect`.
+- **Log writes:** `Log.AddMessage` is now `onlyOwner`. The owner is the `MONEY_BOX` contract that deploys the log in its constructor. Only real `Put`/`Collect` actions can add to `History`, and each one needs a deposit or a withdrawal.
+- **Admin functions:** I removed `SetLogFile`, so no one can swap in a malicious log contract. `SetMinSum` and `Initialized` now only work for the deployer.
+- **Other fixes:** I added overflow checks in `Put`. I replaced the deprecated `throw` and `var` with `require` and explicit `Holder storage` variables.

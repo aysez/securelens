@@ -1,0 +1,14 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract IntegerOverflowAdd {
+    uint256 public count = 1;
+
+    function run(uint256 input) public {
+        require(input <= uint256(-1) - count);
+        count += input;
+    }
+}
+```
+
+The `require` statement prevents integer overflow by ensuring that the addition cannot exceed the maximum `uint256` value.

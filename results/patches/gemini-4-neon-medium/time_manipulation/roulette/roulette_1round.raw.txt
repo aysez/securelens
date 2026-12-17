@@ -1,0 +1,142 @@
+### Vulnerabilities Identified
+
+1. **Weak PRNG & Timestamp Manipulation (`now % 15 == 0`)**: Miners can manipulate `block.timestamp` (`now`) within a short window to satisfy `now % 15 == 0` and win the pot on demand.
+2. **Dangerous Strict Equality (`now % 15 == 0`)**: Relying on exact equality against a miner-influenced timestamp makes the win condition predictable and exploitable.
+3. **Arbitrary ETH Transfer (`msg.sender.transfer(this.balance)`)**: Sending the entire contract balance directly from an unprotected `payable` fallback function allows an attacker (or miner) to drain all funds.
+
+### Fixes Applied
+
+- **Two-party commit–reveal randomness**: The house commits to a secret hash (`startRound`), the player places a bet with their own secret (`placeBet`), and the house reveals its secret (`reveal`). Randomness is derived from `keccak256(abi.encodePacked(_houseSecret, currentPlayerSecret))` with no reliance on `now` or `blockhash`.
+- **Threshold comparison instead of strict equality**: Replaced `now % 15 == 0` with `randomValue < WIN_THRESHOLD` (exact 1-in-15 probability without modulo or strict equality).
+- **Pull-over-push withdrawals & timeout protection**: Removed the `payable` fallback, credited winnings/refunds to `pendingWithdrawals` using Checks-Effects-Interactions, and added `claimTimeout()` using `block.number` so a player can recover their bet if the house fails to reveal.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract Roulette {
+    address public owner;
+
+    uint256 public constant BET_AMOUNT = 10 ether;
+    uint256 public constant REVEAL_BLOCKS = 50;
+    // (2^256 - 1) / 15 for an exact 1-in-15 win probability without modulo or strict equality
+    uint256 public constant WIN_THRESHOLD =
+        0x1111111111111111111111111111111111111111111111111111111111111111;
+
+    bytes32 public houseCommit;
+    bytes32 public playerSecret;
+    address public player;
+    uint256 public betBlock;
+    bool public roundActive;
+    bool public betPlaced;
+
+    mapping(address => uint256) public pendingWithdrawals;
+    uint256 public totalPendingWithdrawals;
+
+    event RoundStarted(bytes32 houseCommit);
+    event BetPlaced(address indexed player, bytes32 playerSecret);
+    event RoundResolved(address indexed player, bool won, uint256 payout);
+    event BetRefunded(address indexed player, uint256 amount);
+    event Withdrawn(address indexed recipient, uint256 amount);
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public payable {
+        owner = msg.sender;
+    }
+
+    /// @notice House starts a new round by committing keccak256(abi.encodePacked(houseSecret))
+    function startRound(bytes32 _houseCommit) external onlyOwner {
+        require(!roundActive && !betPlaced);
+        require(_houseCommit != bytes32(0));
+
+        houseCommit = _houseCommit;
+        roundActive = true;
+
+        emit RoundStarted(_houseCommit);
+    }
+
+    /// @notice Player places a 10 ether bet along with their secret value
+    function placeBet(bytes32 _playerSecret) external payable {
+        require(roundActive && !betPlaced);
+        require(msg.value == BET_AMOUNT);
+        require(_playerSecret != bytes32(0));
+
+        player = msg.sender;
+        playerSecret = _playerSecret;
+        betBlock = block.number;
+        betPlaced = true;
+
+        emit BetPlaced(msg.sender, _playerSecret);
+    }
+
+    /// @notice House reveals its secret to resolve the round
+    function reveal(bytes32 _houseSecret) external onlyOwner {
+        require(roundActive && betPlaced);
+        require(keccak256(abi.encodePacked(_houseSecret)) == houseCommit);
+
+        address currentPlayer = player;
+        bytes32 currentPlayerSecret = playerSecret;
+
+        // Reset round state before crediting payouts
+        roundActive = false;
+        betPlaced = false;
+        houseCommit = bytes32(0);
+        player = address(0);
+        playerSecret = bytes32(0);
+        betBlock = 0;
+
+        uint256 randomValue = uint256(
+            keccak256(abi.encodePacked(_houseSecret, currentPlayerSecret))
+        );
+
+        uint256 payout = 0;
+        bool won = randomValue < WIN_THRESHOLD;
+
+        if (won) {
+            require(address(this).balance >= totalPendingWithdrawals);
+            payout = address(this).balance - totalPendingWithdrawals;
+            pendingWithdrawals[currentPlayer] += payout;
+            totalPendingWithdrawals += payout;
+        }
+
+        emit RoundResolved(currentPlayer, won, payout);
+    }
+
+    /// @notice Allows the player to reclaim their bet if the house fails to reveal in time
+    function claimTimeout() external {
+        require(roundActive && betPlaced);
+        require(msg.sender == player);
+        require(block.number > betBlock + REVEAL_BLOCKS);
+
+        roundActive = false;
+        betPlaced = false;
+        houseCommit = bytes32(0);
+        player = address(0);
+        playerSecret = bytes32(0);
+        betBlock = 0;
+
+        pendingWithdrawals[msg.sender] += BET_AMOUNT;
+        totalPendingWithdrawals += BET_AMOUNT;
+
+        emit BetRefunded(msg.sender, BET_AMOUNT);
+    }
+
+    /// @notice Pull-payment withdrawal for winnings or refunds
+    function withdraw() external {
+        uint256 amount = pendingWithdrawals[msg.sender];
+        require(amount > 0);
+
+        pendingWithdrawals[msg.sender] = 0;
+        totalPendingWithdrawals -= amount;
+
+        msg.sender.transfer(amount);
+
+        emit Withdrawn(msg.sender, amount);
+    }
+}
+```

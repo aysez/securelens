@@ -1,0 +1,13 @@
+{"contract": "BECToken", "extracted": true, "seconds": 33.1, "time": "2026-12-17T01:08:13"}
+{"contract": "integer_overflow_1", "extracted": true, "seconds": 7.5, "time": "2026-12-17T01:08:21"}
+{"contract": "integer_overflow_add", "extracted": true, "seconds": 5.6, "time": "2026-12-17T01:08:26"}
+{"contract": "integer_overflow_mapping_sym_1", "extracted": true, "seconds": 6.8, "time": "2026-12-17T01:08:33"}
+{"contract": "integer_overflow_minimal", "extracted": true, "seconds": 6.4, "time": "2026-12-17T01:08:39"}
+{"contract": "integer_overflow_mul", "extracted": true, "seconds": 6.5, "time": "2026-12-17T03:38:39"}
+{"contract": "integer_overflow_multitx_multifunc_feasible", "extracted": true, "seconds": 8.0, "time": "2026-12-17T03:38:47"}
+{"contract": "integer_overflow_multitx_onefunc_feasible", "extracted": true, "seconds": 7.5, "time": "2026-12-17T03:38:55"}
+{"contract": "overflow_simple_add", "extracted": true, "seconds": 6.1, "time": "2026-12-17T03:39:01"}
+{"contract": "overflow_single_tx", "extracted": true, "seconds": 11.5, "time": "2026-12-17T03:39:12"}
+{"contract": "timelock", "extracted": true, "seconds": 9.1, "time": "2026-12-17T03:39:21"}
+{"contract": "token", "extracted": true, "seconds": 7.4, "time": "2026-12-17T03:39:29"}
+{"contract": "tokensalechallenge", "extracted": true, "seconds": 10.1, "time": "2026-12-17T03:39:39"}

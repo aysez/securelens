@@ -1,0 +1,152 @@
+The fixed contract below addresses both reported vulnerabilities while retaining Solidity `^0.4.19` compatibility.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract BANK_SAFE
+{
+    mapping(address => uint256) public balances;
+
+    uint256 public MinSum;
+    LogFile public Log;
+
+    address public owner;
+    bool public initialized;
+    bool private locked;
+
+    function BANK_SAFE() public
+    {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function SetMinSum(uint256 _val)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        require(_log != address(0));
+
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+        public
+        onlyOwner
+    {
+        require(!initialized);
+        require(address(Log) != address(0));
+
+        initialized = true;
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(initialized);
+        require(msg.value > 0);
+
+        // Prevent integer overflow.
+        uint256 newBalance = balances[msg.sender] + msg.value;
+        require(newBalance >= balances[msg.sender]);
+
+        balances[msg.sender] = newBalance;
+
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint256 _am)
+        public
+        nonReentrant
+    {
+        // Checks
+        require(initialized);
+        require(_am > 0);
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        require(msg.sender.call.value(_am)());
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    event Message(
+        address indexed Sender,
+        uint256 Val,
+        string Data,
+        uint256 Time
+    );
+
+    function AddMessage(
+        address _adr,
+        uint256 _val,
+        string _data
+    )
+        public
+    {
+        Message(_adr, _val, _data, now);
+    }
+}
+```
+
+### Vulnerabilities fixed
+
+| Vulnerability | Fix |
+|---|---|
+| Reentrancy | Deducts the withdrawal amount before transferring Ether, following the Checks-Effects-Interactions pattern. |
+| Cross-function reentrancy | Applies the same `nonReentrant` modifier to `Deposit()` and `Collect()`. |
+| User-controlled array growth | Replaces `History.push(LastMsg)` with event-based logging. |
+| Unauthorized initialization | Restricts configuration and initialization functions to the contract owner. |
+| Integer overflow | Adds an explicit overflow check during deposits. |
+| Failed Ether transfer | Uses `require()` to revert the transaction and restore the balance if the transfer fails. |
+| Accidental Ether deposits during withdrawal | Removes `payable` from `Collect()`. |
+
+### Deployment order
+
+1. Deploy `LogFile`.
+2. Deploy `BANK_SAFE`.
+3. Call `SetMinSum()` with the desired minimum balance in wei.
+4. Call `SetLogFile()` with the deployed `LogFile` address.
+5. Call `Initialized()` to permanently lock the configuration.
+
+**Compatibility note:** Event-based logging replaces the original public `History` array, so historical records must be retrieved through transaction logs. The supplied logger remains publicly callable, so its events alone should not be treated as authenticated bank records.
+
+The contract has been reviewed at the source level but has not been compiled or tested.

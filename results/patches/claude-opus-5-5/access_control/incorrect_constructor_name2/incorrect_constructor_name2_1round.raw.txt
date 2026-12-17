@@ -1,0 +1,39 @@
+## Vulnerability: Missing Constructor (Unprotected Ownership Takeover)
+
+The function `missing()` was meant to be the constructor, but its name differs in case from the contract name `Missing`. Solidity treats it as an ordinary **public function**. Anyone can call `missing()`, make themselves `owner`, and then call `withdraw()` to drain the contract's balance.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    // Use the `constructor` keyword (available since 0.4.22).
+    // It runs only once, at deployment, and cannot be called afterward.
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function () external payable {}
+
+    function withdraw()
+        public
+        onlyowner
+    {
+        owner.transfer(address(this).balance);
+    }
+}
+```
+
+## Changes
+
+1. **`function missing()` became `constructor()`.** This is the actual fix. The constructor runs only at deployment, so ownership can no longer be reassigned by an attacker. The `constructor` keyword also avoids this whole class of name-mismatch bugs.
+2. **The fallback function is now `external`.** This states the visibility explicitly and removes the compiler warning.
+3. **`this.balance` became `address(this).balance`.** Using `this.balance` is deprecated, and `address(this).balance` is the recommended form.

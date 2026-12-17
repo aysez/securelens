@@ -1,0 +1,99 @@
+### Summary of Fixes
+1. **Reentrancy in `MONEY_BOX.Collect`**: Applied the **Checks-Effects-Interactions** pattern by deducting `acc.balance -= _am` *before* transferring Ether, and replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)` (which reverts on failure and limits forwarded gas to 2300, preventing both single-function and cross-function reentrancy).
+2. **User-controlled array length in `Log`**: Replaced the dynamic `Message[] public History` array and `History.push(LastMsg)` with a `mapping (uint => Message) public History` and a `HistoryLength` counter, keeping the `History(uint)` getter interface while eliminating dynamic array length manipulation.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract MONEY_BOX
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    uint public MinSum;
+
+    Log LogFile;
+
+    bool intitalized;
+
+    function SetMinSum(uint _val)
+    public
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        require(!intitalized);
+        LogFile = Log(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Put(uint _lockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        if (now + _lockTime > acc.unlockTime) {
+            acc.unlockTime = now + _lockTime;
+        }
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            acc.balance -= _am;
+            msg.sender.transfer(_am);
+            LogFile.AddMessage(msg.sender, _am, "Collect");
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+}
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    mapping (uint => Message) public History;
+    uint public HistoryLength;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        History[HistoryLength] = Message(_adr, _data, _val, now);
+        HistoryLength++;
+    }
+}
+```

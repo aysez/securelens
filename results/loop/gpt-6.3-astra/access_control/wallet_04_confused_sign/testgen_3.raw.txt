@@ -1,0 +1,51 @@
+```solidity
+// I can provide a defensive regression test, but cannot repair
+// an attacker contract to successfully exploit the original wallet.
+pragma solidity ^0.4.24;
+
+contract WalletInterface {
+    function deposit() external payable;
+    function withdraw(uint256 amount) external;
+}
+```
+
+```javascript
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("Wallet defensive regression", function () {
+  let wallet, depositor;
+
+  beforeEach(async function () {
+    [, depositor] = await ethers.getSigners();
+    const Wallet = await ethers.getContractFactory("Wallet");
+    wallet = await Wallet.deploy();
+    await wallet.waitForDeployment();
+  });
+
+  it("functional check", async function () {
+    const amount = ethers.parseEther("1");
+    await wallet.connect(depositor).deposit({ value: amount });
+
+    await expect(wallet.connect(depositor).withdraw(amount))
+      .to.changeEtherBalances([wallet, depositor], [-amount, amount]);
+  });
+
+  // Expected to fail on the original and pass after repair.
+  it("security regression: permits valid partial withdrawals", async function () {
+    const amount = ethers.parseEther("1");
+    const partial = amount / 2n;
+
+    await wallet.connect(depositor).deposit({ value: amount });
+
+    await expect(wallet.connect(depositor).withdraw(partial))
+      .to.changeEtherBalances([wallet, depositor], [-partial, partial]);
+
+    await expect(wallet.connect(depositor).withdraw(partial))
+      .to.changeEtherBalances([wallet, depositor], [-partial, partial]);
+
+    expect(await ethers.provider.getBalance(await wallet.getAddress()))
+      .to.equal(0n);
+  });
+});
+```

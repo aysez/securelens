@@ -1,0 +1,108 @@
+The corrected contract uses the **Checks-Effects-Interactions (CEI)** pattern to prevent reentrancy while preserving the original public interface and behavior. If the Ether transfer fails, the deducted balance is restored.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract BANK_SAFE
+{
+    mapping(address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    function SetMinSum(uint _val)
+        public
+    {
+        if (intitalized) throw;
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+        public
+    {
+        if (intitalized) throw;
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+        public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+        public
+        payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+        public
+        payable
+    {
+        if (balances[msg.sender] >= MinSum &&
+            balances[msg.sender] >= _am)
+        {
+            // Update the balance before the external interaction.
+            balances[msg.sender] -= _am;
+
+            if (msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                // Restore the balance if the transfer fails.
+                balances[msg.sender] += _am;
+            }
+        }
+    }
+
+    function()
+        public
+        payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Why this fix satisfies the requirements**
+
+- **Prevents reentrancy-based double withdrawals.** The balance is deducted before control passes to the recipient, so subsequent calls observe the updated balance.
+- **Preserves the original interface.** All original functions, signatures, visibility, payable attributes, and deployment parameters are retained.
+- **Preserves failure behavior.** Failed transfers restore the balance without introducing a revert or recording a successful withdrawal.
+- **Adds no new preconditions.** Zero-value operations, deposits, initialization functions, and existing withdrawal eligibility checks retain their original behavior.
+- **Minimizes unrelated changes.** The original logging implementation and configuration mechanism remain intact.
+
+The original unrestricted initialization mechanism remains a separate security concern outside the requested reentrancy repair. The contract has been reviewed statically and has not been compiled or tested, as requested.

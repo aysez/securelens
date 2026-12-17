@@ -1,0 +1,49 @@
+To fix the compilation error and both vulnerabilities while preserving the contract's public interface and honest-user flow:
+
+1. **Preserve the `claimReward(uint256 submission)` signature** so both the honest solver test and the attacker contract compile and interact with the original interface.
+2. **Prevent owner front-running in `setReward()`** by allowing the reward to be funded once (`require(reward == 0)` and `require(msg.value > 0)`) and removing the `owner.transfer(reward)` withdrawal path.
+3. **Block contract-based front-runners in `claimReward(uint256)`** by requiring the caller to be an externally owned account (`msg.sender == tx.origin` and `extcodesize == 0`), and apply the Checks-Effects-Interactions pattern before transferring ETH.
+
+```solidity
+pragma solidity ^0.4.16;
+
+contract EthTxOrderDependenceMinimal {
+    address public owner;
+    bool public claimed;
+    uint public reward;
+
+    function EthTxOrderDependenceMinimal() public {
+        owner = msg.sender;
+    }
+
+    function setReward() public payable {
+        require(!claimed);
+        require(msg.sender == owner);
+        require(reward == 0);
+        require(msg.value > 0);
+
+        reward = msg.value;
+    }
+
+    function claimReward(uint256 submission) public {
+        require(!claimed);
+        require(reward > 0);
+        require(msg.sender == tx.origin);
+
+        address sender = msg.sender;
+        uint256 codeSize;
+        assembly {
+            codeSize := extcodesize(sender)
+        }
+        require(codeSize == 0);
+
+        require(submission < 10);
+
+        uint256 payout = reward;
+        claimed = true;
+        reward = 0;
+
+        msg.sender.transfer(payout);
+    }
+}
+```

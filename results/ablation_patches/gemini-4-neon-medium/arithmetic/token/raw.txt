@@ -1,0 +1,37 @@
+### Review of the Patched Version
+
+The current patched version fixes the integer underflow vulnerability by replacing `require(balances[msg.sender] - _value >= 0)` with `require(balances[msg.sender] >= _value)`.
+
+However, there is one edge-case bug in the overflow check ordering:
+- `require(balances[_to] + _value >= balances[_to])` is evaluated **before** `balances[msg.sender] -= _value`.
+- If a user transfers to themselves (`_to == msg.sender`) when `balances[msg.sender] + _value >= 2^256` (for example, `_initialSupply = 2^256 - 1` and `transfer(msg.sender, 1)`), the check overflows and falsely reverts even though the net balance change is zero and no overflow would occur.
+
+Moving `require(balances[_to] + _value >= balances[_to])` to immediately after `balances[msg.sender] -= _value` fixes this self-transfer edge case while still reverting the entire transaction if an overflow would occur for `_to != msg.sender`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.18;
+
+contract Token {
+
+    mapping(address => uint) balances;
+    uint public totalSupply;
+
+    function Token(uint _initialSupply) public {
+        balances[msg.sender] = totalSupply = _initialSupply;
+    }
+
+    function transfer(address _to, uint _value) public returns (bool) {
+        require(balances[msg.sender] >= _value);
+        balances[msg.sender] -= _value;
+        require(balances[_to] + _value >= balances[_to]);
+        balances[_to] += _value;
+        return true;
+    }
+
+    function balanceOf(address _owner) public constant returns (uint balance) {
+        return balances[_owner];
+    }
+}
+```

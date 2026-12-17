@@ -1,0 +1,58 @@
+The current patch already checks the low-level call’s return value. The supplied test contains no exploit implementation, so the reported exploit success cannot be independently diagnosed or guaranteed to fail.
+
+The following contract addresses the identified `UNCHECKED_LL_CALLS` vulnerability while preserving the public interface and successful receiver calls.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Token {
+    function transfer(address _to, uint _value)
+        public returns (bool success);
+
+    function balanceOf(address _owner)
+        public constant returns (uint balance);
+}
+
+contract EtherGet {
+    address public owner;
+
+    function EtherGet() public {
+        owner = msg.sender;
+    }
+
+    function withdrawTokens(address tokenContract) public {
+        Token tc = Token(tokenContract);
+        require(tc.transfer(owner, tc.balanceOf(this)));
+    }
+
+    function withdrawEther() public {
+        owner.transfer(this.balance);
+    }
+
+    function getTokens(uint num, address addr) public {
+        if (num == 0) {
+            return;
+        }
+
+        uint size;
+        assembly {
+            size := extcodesize(addr)
+        }
+        require(size > 0);
+
+        for (uint i = 0; i < num; i++) {
+            bool success = addr.call.value(0 wei)();
+            require(success);
+        }
+    }
+}
+```
+
+**Expected behavior**
+
+- Successful receiver calls execute exactly `num` times.
+- Zero iterations perform no calls.
+- A failed low-level call reverts the entire transaction.
+- Non-contract destinations are rejected for positive iteration counts.
+
+The explicit `success` variable makes the return-value check clear, but it is semantically equivalent to the existing patch. The omitted exploit test is necessary to determine whether an additional correction is warranted.

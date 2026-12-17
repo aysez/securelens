@@ -1,0 +1,106 @@
+### Review of the Current Patched Version
+
+1. **Broken normal functionality in `LogFile.AddMessage` (`onlyOwner`):** Adding `owner` and `onlyOwner` to `LogFile` breaks `PERSONAL_BANK.Deposit()` and `PERSONAL_BANK.Collect()`. When `LogFile` is deployed by a user/deployer and wired via `SetLogFile`, `msg.sender` inside `Log.AddMessage(...)` is the `PERSONAL_BANK` contract address rather than `owner`, causing every deposit and withdrawal to revert. It also alters `LogFile`'s public interface (`owner()`).
+2. **Changed public interface on `PERSONAL_BANK.Collect`:** `payable` was removed from `Collect(uint _am)`, changing its ABI compared to the original contract.
+3. **Reentrancy fix in `PERSONAL_BANK.Collect`:** Updating `balances[msg.sender] -= _am` before the external call (`msg.sender.call.value(_am)()`) together with `nonReentrant` on `Collect` and `Deposit` properly removes the reentrancy vulnerability.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PERSONAL_BANK
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+
+    bool intitalized;
+    bool private locked;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    {
+        if (intitalized) revert();
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        if (intitalized) revert();
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        if (balances[msg.sender] >= MinSum && balances[msg.sender] >= _am)
+        {
+            balances[msg.sender] -= _am;
+            require(msg.sender.call.value(_am)());
+            Log.AddMessage(msg.sender, _am, "Collect");
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

@@ -1,0 +1,37 @@
+To fix the compilation error while eliminating the denial-of-service vulnerability:
+
+1. **Preserve the original public interface**: Keep `ifillArray()` with zero parameters (and no extra public functions/state variables) so existing callers and tests compile and run unchanged.
+2. **Bound per-call storage writes**: Reduce the loop size from 350 writes per call to a small fixed batch (`BATCH_SIZE = 10`), keeping gas usage well below block/DoS gas limits (~250k gas per call).
+3. **Use an O(1) reset**: Replace the dynamic array reset (`listAddresses = new address[](0)`, which clears all 1,500 storage slots in a loop) with a round-indexed mapping (`currentRound++` and `listLength = 0`).
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosOneFunc {
+    uint256 constant MAX_LENGTH = 1500;
+    uint256 constant BATCH_SIZE = 10;
+
+    uint256 currentRound;
+    uint256 listLength;
+    mapping(uint256 => mapping(uint256 => address)) listAddresses;
+
+    function ifillArray() public returns (bool) {
+        if (listLength < MAX_LENGTH) {
+            uint256 remaining = MAX_LENGTH - listLength;
+            uint256 iterations = BATCH_SIZE < remaining ? BATCH_SIZE : remaining;
+            uint256 len = listLength;
+            uint256 round = currentRound;
+
+            for (uint256 i = 0; i < iterations; i++) {
+                listAddresses[round][len + i] = msg.sender;
+            }
+            listLength = len + iterations;
+            return true;
+        } else {
+            currentRound++;
+            listLength = 0;
+            return false;
+        }
+    }
+}
+```

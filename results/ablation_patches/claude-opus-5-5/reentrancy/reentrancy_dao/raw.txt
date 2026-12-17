@@ -1,0 +1,40 @@
+The current patch blocks reentrancy, but it changes behaviour for honest users in two ways:
+
+1. **`transfer` instead of `call.value`.** `transfer` forwards only 2300 gas. A contract that deposited, such as a multisig, a proxy, or a wallet whose fallback logs or writes storage, could no longer withdraw. The original contract supported these users.
+2. **`nonReentrant` on `deposit()`.** This adds a precondition that isn't needed. `deposit()` has no external call, so it can't be a reentrancy point. The lock also makes `deposit()` revert whenever it is called during a withdrawal callback, which the original allowed.
+
+Checks-Effects-Interactions is enough on its own. If `credit[msg.sender]` is zeroed before the external call, a re-entrant `withdrawAll()` sees `oCredit == 0` and does nothing. If the call fails, `require` reverts the whole transaction, including the credit reset, so the user keeps their funds.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ReentrancyDAO {
+    mapping (address => uint) credit;
+    uint balance;
+
+    function withdrawAll() public {
+        uint oCredit = credit[msg.sender];
+        if (oCredit > 0) {
+            // Effects: update state BEFORE the external call
+            credit[msg.sender] = 0;
+            balance -= oCredit;
+
+            // Interaction: external call last.
+            // A re-entrant call now sees credit == 0 and cannot withdraw again.
+            bool callResult = msg.sender.call.value(oCredit)();
+            // On failure the whole tx reverts, restoring credit and balance.
+            require(callResult);
+        }
+    }
+
+    function deposit() public payable {
+        credit[msg.sender] += msg.value;
+        balance += msg.value;
+    }
+}
+```
+
+What this version does:
+- **Removes the vulnerability.** State is updated before the external call, so re-entering `withdrawAll()` can't withdraw the same credit twice.
+- **Keeps behaviour for honest users.** Withdrawals still forward gas through `call.value`, so contract wallets keep working. A failed transfer still reverts, as in the original. `deposit()` is unchanged.
+- **Keeps the interface.** The contract name, the public functions and their signatures are the same as the original, and no new preconditions are added.

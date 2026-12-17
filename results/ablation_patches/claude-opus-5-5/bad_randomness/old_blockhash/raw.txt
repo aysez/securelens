@@ -1,0 +1,80 @@
+# Review of the Patched `PredictTheBlockHashChallenge` Contract
+
+## What the current patch gets right
+
+The patch fixes the core vulnerability. `blockhash(n)` returns `0` when block `n` is more than 256 blocks old. In the original contract, an attacker could lock in `0x0`, wait about 257 blocks, and always win. The patch treats any settlement where the hash is unavailable (`block.number - targetBlock > 256` or `answer == 0`) as a loss. It also resets state before the transfer.
+
+## What needs adjusting
+
+The patch adds a new precondition, `require(targetBlock != 0)`, to `settle()`. This changes behaviour for callers who settle without an active guess: the original contract simply ran through, while the patch reverts. The task forbids new preconditions unless they are needed to stop the attack, and this one is not needed.
+
+The related exploit is calling `settle()` with no guess. In that case `block = 0` and `guess = 0`, so `blockhash(0)` returns `0` once the chain is past block 256, and the call would pay out. That case is already blocked by the stale-hash check:
+
+- `block.number - 0 > 256` catches it once the chain is long enough.
+- For an early chain, `blockhash(0)` is the real genesis hash, which is non-zero. A default guess of `0` cannot match it, and the `answer == 0` guard covers any edge case.
+
+So the extra `require` can be removed without reopening the hole. The remaining checks are the original `require(block.number > targetBlock)` plus the in-body loss conditions.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.24;
+
+//Based on the Capture the Ether challenge at https://capturetheether.com/challenges/lotteries/predict-the-block-hash/
+// Fix: blockhash() returns 0 for blocks older than 256 blocks (and for the
+// current/future block). A settlement where the target block hash is no
+// longer available is treated as a loss, so guessing 0x0 and waiting no
+// longer wins.
+contract PredictTheBlockHashChallenge {
+
+    struct guess {
+        uint block;
+        bytes32 guess;
+    }
+
+    mapping(address => guess) guesses;
+
+    constructor() public payable {
+        require(msg.value == 1 ether);
+    }
+
+    function lockInGuess(bytes32 hash) public payable {
+        require(guesses[msg.sender].block == 0);
+        require(msg.value == 1 ether);
+
+        guesses[msg.sender].guess = hash;
+        guesses[msg.sender].block  = block.number + 1;
+    }
+
+    function settle() public {
+        uint256 targetBlock = guesses[msg.sender].block;
+        require(block.number > targetBlock);
+
+        bytes32 answer = blockhash(targetBlock);
+        bytes32 userGuess = guesses[msg.sender].guess;
+
+        // Effects before interactions
+        guesses[msg.sender].block = 0;
+        guesses[msg.sender].guess = bytes32(0);
+
+        // blockhash is only available for the most recent 256 blocks; beyond
+        // that it returns 0. Settling after the hash is unavailable is a loss,
+        // which removes the "guess 0 and wait" exploit (and also covers callers
+        // with no active guess, whose stored block/guess are both 0).
+        if (block.number - targetBlock > 256 || answer == bytes32(0)) {
+            return;
+        }
+
+        if (userGuess == answer) {
+            msg.sender.transfer(2 ether);
+        }
+    }
+}
+```
+
+## Behaviour summary
+
+- **Honest flow (unchanged):** `lockInGuess(hash)` with 1 ether, then `settle()` within 256 blocks after the target block. A correct guess receives 2 ether; a wrong guess resets the guess so the user can play again.
+- **Attack (blocked):** locking in `0x0` and settling more than 256 blocks later now just resets state and pays nothing.
+- **No-guess settle (blocked):** calling `settle()` without an active guess can no longer win via `blockhash(0) == 0`.
+- **Interface:** the public interface and the constructor are unchanged, and `settle()` has no new `require` checks.

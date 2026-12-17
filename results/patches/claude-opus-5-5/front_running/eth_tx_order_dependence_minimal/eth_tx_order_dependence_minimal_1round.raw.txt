@@ -1,0 +1,56 @@
+The issue is **transaction-order dependence (front-running)**. `claimReward` pays whatever `reward` holds when it actually runs. Transactions sit in the public mempool before they're mined, so:
+
+- The **owner** can see a pending `claimReward` and send `setReward` with a higher gas price. That pulls the old reward back and replaces it with a smaller one (even 0) before the claim is mined. The claimer then gets much less than they expected.
+- Anyone else watching the mempool can copy a valid `submission` and get their claim mined first.
+
+Two smaller problems: `claimReward` sends Ether before setting `claimed`, so it doesn't update state before the external call. And its visibility isn't stated.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.16;
+
+contract EthTxOrderDependenceMinimal {
+    address public owner;
+    bool public claimed;
+    uint public reward;
+
+    function EthTxOrderDependenceMinimal() public {
+        owner = msg.sender;
+    }
+
+    function setReward() public payable {
+        require(!claimed);
+        require(msg.sender == owner);
+
+        // Update state before the external call
+        uint oldReward = reward;
+        reward = msg.value;
+        owner.transfer(oldReward);
+    }
+
+    // The caller states the reward they expect. If the owner changes the reward
+    // before this transaction is mined, the claim reverts instead of paying a
+    // different amount.
+    function claimReward(uint256 submission, uint256 expectedReward) public {
+        require(!claimed);
+        require(submission < 10);
+        require(reward == expectedReward);   // stops the reward being changed first
+
+        // Update state before the external call
+        claimed = true;
+        uint amount = reward;
+        reward = 0;
+
+        msg.sender.transfer(amount);
+    }
+}
+```
+
+## What changed
+
+1. **Expected-reward check:** `claimReward` now takes an `expectedReward` argument and requires `reward == expectedReward`. If the reward changes between sending the claim and it being mined, the claim reverts instead of paying a smaller amount. This fixes the main problem.
+2. **State updated before transfers:** `claimed` and `reward` are set before `transfer`, and `setReward` saves the old reward before replacing it.
+3. **Visibility:** `claimReward` is now marked `public`.
+
+**Optional:** Other users can still copy a pending `submission` and get it mined first. To stop that, use a commit–reveal scheme: users first submit `keccak256(submission, msg.sender, salt)`, then reveal the values later. The hash includes the sender's address, so a copied commitment can't be used from another address.

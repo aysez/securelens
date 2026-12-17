@@ -1,0 +1,25 @@
+The contract is vulnerable to an **integer underflow (SWC-101)** in `run(uint256 input)`. Because Solidity `0.4.23` does not perform checked arithmetic by default, calling `init()` followed by `run(input)` with `input > count` causes `count -= input` to underflow and wrap around to a large `uint256` value. Additionally, `run` is missing an explicit `public` visibility specifier.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract IntegerOverflowMultiTxMultiFuncFeasible {
+    uint256 private initialized = 0;
+    uint256 public count = 1;
+
+    function init() public {
+        initialized = 1;
+    }
+
+    function run(uint256 input) public {
+        if (initialized == 0) {
+            return;
+        }
+
+        require(count >= input);
+        count -= input;
+    }
+}
+```

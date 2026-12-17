@@ -1,0 +1,159 @@
+# Fixed DEP_BANK and LogFile Contracts
+
+## Vulnerabilities Found
+
+1. **Reentrancy in `Collect()`**: The contract sends ether with `msg.sender.call.value(_am)()` before it reduces `balances[msg.sender]`. An attacker's fallback function can call `Collect()` again while the balance is still unchanged, and drain the contract.
+2. **Anyone can write to the log**: `LogFile.AddMessage()` is public. Anyone can push unlimited entries into `History` and fill it with fake "Put" or "Collect" records.
+3. **Anyone can configure the bank**: Before `Initialized()` is called, any address can call `SetMinSum`, `SetLogFile` or `Initialized`. An attacker could point `Log` at a malicious contract, which is another way to reenter.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract DEP_BANK
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function DEP_BANK() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects: update state BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        // Interaction: revert everything if the transfer fails
+        require(msg.sender.call.value(_am)());
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public bank;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyBank() {
+        require(msg.sender == bank);
+        _;
+    }
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    function SetBank(address _bank)
+    public
+    onlyOwner
+    {
+        require(bank == address(0));   // can only be set once
+        require(_bank != address(0));
+        bank = _bank;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyBank
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Changes
+
+| Issue | Fix |
+|---|---|
+| Reentrancy in `Collect` | Applied checks-effects-interactions: the balance is reduced **before** the external call, and `require(...)` reverts the reduction if the transfer fails. |
+| `Collect` was `payable` | Removed `payable`, because ether sent to a withdrawal function would be lost in the user's balance accounting. |
+| `throw` is deprecated | Replaced with `require(...)`. |
+| Anyone could set up the bank | Added an `owner` set in the constructor and an `onlyOwner` modifier on `SetMinSum`, `SetLogFile` and `Initialized`. |
+| Anyone could push to `History` | `AddMessage` is now `onlyBank`. The bank address is set once by the `LogFile` owner, so only the trusted bank can grow the array. |
+
+## Deployment Order
+
+1. Deploy `LogFile`.
+2. Deploy `DEP_BANK`.
+3. Call `LogFile.SetBank(<DEP_BANK address>)`.
+4. Call `DEP_BANK.SetLogFile(<LogFile address>)` and `DEP_BANK.SetMinSum(...)`.
+5. Call `DEP_BANK.Initialized()`.

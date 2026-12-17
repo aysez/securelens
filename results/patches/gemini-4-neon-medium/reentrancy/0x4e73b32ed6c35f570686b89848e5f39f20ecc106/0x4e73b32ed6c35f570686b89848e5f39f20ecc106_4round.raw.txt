@@ -1,0 +1,102 @@
+Here is the fixed Solidity contract addressing both vulnerabilities:
+
+1. **Reentrancy in `PRIVATE_ETH_CELL.Collect`** — Applied the **Checks-Effects-Interactions** pattern by deducting `balances[msg.sender] -= _am` before any external call, replaced the low-level `msg.sender.call.value(_am)()` with `msg.sender.transfer(_am)` (which reverts on failure and forwards limited gas), and added a `nonReentrant` guard on `Deposit` and `Collect` to prevent cross-function reentrancy.
+2. **User-controlled array length in `LogFile`** — Replaced the unbounded dynamic array `Message[] public History` and `History.push(LastMsg)` with a `mapping (uint => Message) public History` and a `HistoryCount` counter, preserving the `History(uint)` getter interface while eliminating array length manipulation.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PRIVATE_ETH_CELL
+{
+    mapping (address=>uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+    bool private locked;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    nonReentrant
+    {
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        if (balances[msg.sender] >= MinSum && balances[msg.sender] >= _am)
+        {
+            balances[msg.sender] -= _am;
+            msg.sender.transfer(_am);
+            Log.AddMessage(msg.sender, _am, "Collect");
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    mapping (uint => Message) public History;
+    uint public HistoryCount;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        Message storage newMsg = History[HistoryCount];
+        newMsg.Sender = _adr;
+        newMsg.Time = now;
+        newMsg.Val = _val;
+        newMsg.Data = _data;
+        HistoryCount++;
+    }
+}
+```

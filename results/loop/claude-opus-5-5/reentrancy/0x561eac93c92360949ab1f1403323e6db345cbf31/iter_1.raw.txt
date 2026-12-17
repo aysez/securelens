@@ -1,0 +1,114 @@
+The functional check failed because of the `LogFile` changes, not the reentrancy fix. The patch made `LogFile.AddMessage` require `msg.sender == writer`. The test never calls `SetWriter`, so `writer` stays `address(0)`. Every `Deposit()` then reverts when it calls `Log.AddMessage(...)`. That is the "Transaction reverted without a reason string" error.
+
+The patch also changed the public interface and added extra checks for honest users:
+- an `owner` getter in both contracts
+- the `onlyOwner` modifier
+- `SetWriter`
+- removing `payable` from `Collect`
+
+The only change needed against reentrancy is in `Collect`: lower the balance before the external call (checks, then effects, then interactions), and revert if the transfer fails. Everything else goes back to the original.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract BANK_SAFE
+{
+    mapping (address=>uint256) public balances;   
+   
+    uint public MinSum;
+    
+    LogFile Log;
+    
+    bool intitalized;
+    
+    function SetMinSum(uint _val)
+    public
+    {
+        if(intitalized)throw;
+        MinSum = _val;
+    }
+    
+    function SetLogFile(address _log)
+    public
+    {
+        if(intitalized)throw;
+        Log = LogFile(_log);
+    }
+    
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender]+= msg.value;
+        Log.AddMessage(msg.sender,msg.value,"Put");
+    }
+    
+    function Collect(uint _am)
+    public
+    payable
+    {
+        if(balances[msg.sender]>=MinSum && balances[msg.sender]>=_am)
+        {
+            // Effects first: update state before the external call
+            balances[msg.sender]-=_am;
+            Log.AddMessage(msg.sender,_am,"Collect");
+
+            // Interaction last; if the transfer fails, revert everything
+            // (including the balance deduction above)
+            require(msg.sender.call.value(_am)());
+        }
+    }
+    
+    function() 
+    public 
+    payable
+    {
+        Deposit();
+    }
+    
+}
+
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**Why this works**
+
+- **Functional check:** `LogFile.AddMessage` has no caller restriction again, so `Deposit` and `Collect` log normally.
+  - The user deposits 1 ETH, then collects 1 ETH.
+  - The balance drops to 0 before the call, the call succeeds, and the bank ends with 0 ETH.
+- **Exploit:** the attacker's balance is already 0 when the bank sends it ETH.
+  - In its fallback, the attacker re-enters `Collect(amount)`. The balance check fails, so the inner call does nothing and sends no ETH.
+  - In the variant where a failed nested call makes the outer `require` revert, the whole attack transaction reverts.
+  - Either way, the attacker can't withdraw more than it deposited, and the victim's 5 ETH stays in the bank.
+- **Interface:** contract names, constructors (both use the default), public functions, the `payable` modifiers and the state getters all match the original. No new preconditions were added for honest users.

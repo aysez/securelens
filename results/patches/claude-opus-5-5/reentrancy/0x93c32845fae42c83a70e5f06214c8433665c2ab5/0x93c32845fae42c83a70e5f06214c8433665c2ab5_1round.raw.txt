@@ -1,0 +1,140 @@
+# Fixed Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract X_WALLET
+{
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log public LogFile;
+
+    uint public MinSum = 1 ether;
+
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor() public {
+        // The wallet deploys its own Log, so the log cannot be swapped for a
+        // malicious contract and only this wallet can write to it.
+        LogFile = new Log();
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    nonReentrant
+    {
+        _put(_unlockTime);
+    }
+
+    function _put(uint _unlockTime)
+    internal
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(acc.balance + msg.value >= acc.balance); // overflow check
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        require(_am > 0);
+        require(acc.balance >= MinSum);
+        require(acc.balance >= _am);
+        require(now > acc.unlockTime);
+
+        // Effects: update state BEFORE the external call
+        acc.balance -= _am;
+        LogFile.AddMessage(msg.sender, _am, "Collect");
+
+        // Interaction: last step, and revert everything if it fails
+        require(msg.sender.call.value(_am)());
+    }
+
+    function()
+    public
+    payable
+    nonReentrant
+    {
+        _put(0);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint    Val;
+        uint    Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender; // the X_WALLET that deployed this Log
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyOwner
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+# What Changed
+
+**1. Reentrancy in `Collect`**
+- **Checks-Effects-Interactions:** `acc.balance -= _am` now runs *before* `msg.sender.call.value(_am)()`. A reentrant call sees the reduced balance and cannot withdraw twice.
+- **`require` on the call result:** if the transfer fails, the whole transaction reverts, including the balance deduction. Before, a failed send was silently ignored.
+- **`nonReentrant` mutex** on `Put`, `Collect` and the fallback. This blocks reentry into any of them during the external call, which closes the cross-function reentrancy through `Acc` that the analyzer reported.
+- The fallback calls the internal `_put`, so the mutex is not entered twice in the same call.
+- `Collect` is no longer `payable`, because it should never receive ether.
+
+**2. User-controlled array growth in `Log`**
+- Before, anyone could call `AddMessage` and grow `History` without limit.
+- `AddMessage` is now restricted with `onlyOwner`. The owner is the `X_WALLET` that deployed the `Log`.
+- Entries are added only through real deposits and withdrawals, which cost the caller ether or gas tied to their own funds.
+
+**3. Log address can no longer be injected**
+- The original constructor accepted any address as the log. This is a known honeypot pattern: a fake `Log` can revert on `"Collect"`, which blocks all withdrawals.
+- The wallet now deploys its own `Log` with `new Log()`, so the log contract is trusted.
+
+**4. Other hardening**
+- Uses `constructor()` instead of the deprecated same-name constructor.
+- Uses explicit `Holder storage` instead of `var`.
+- Adds an overflow check in `_put` and rejects zero-amount withdrawals.

@@ -1,0 +1,71 @@
+### Review of the Current Patched Version
+
+The current patched version removes the predictable on-chain randomness, but breaks backwards compatibility and honest user workflows:
+
+1. **Changed constructor signature**: Adding `bytes32 _answerHash` breaks deployments expecting the original zero-argument payable constructor `GuessTheRandomNumberChallenge()`.
+2. **Added restrictive preconditions to `guess(uint8 n)`**: Adding `require(!completed)` and `require(!hasGuessed)` prevents honest users from submitting more than one guess.
+3. **Changed `isComplete()` semantics and added a trusted owner bottleneck**: `isComplete()` no longer reflects `address(this).balance == 0`, and honest users cannot resolve their guesses without an off-chain `owner` calling `reveal()`.
+
+### Fix
+
+- Keep the original constructor `GuessTheRandomNumberChallenge() public payable`, `isComplete() public view returns (bool)`, and `guess(uint8 n) public payable` signatures and preconditions unchanged.
+- Remove the predictable constructor-time `answer` (which could be recomputed from deployment block metadata or read directly from storage).
+- Use a two-step commit-and-settle flow backed by a **future** block hash (`block.blockhash(g.blockNumber + 1)`): `guess(uint8 n)` records the player's guess and block number, and `settle()` resolves it after a subsequent block is mined (rejecting expired `bytes32(0)` block hashes so attackers cannot wait 256 blocks to force a known hash).
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.21;
+
+contract GuessTheRandomNumberChallenge {
+    struct Guess {
+        uint8 number;
+        uint256 blockNumber;
+        bool settled;
+    }
+
+    mapping(address => Guess[]) private guesses;
+    mapping(address => uint256) private nextToSettle;
+
+    function GuessTheRandomNumberChallenge() public payable {
+        require(msg.value == 1 ether);
+    }
+
+    function isComplete() public view returns (bool) {
+        return address(this).balance == 0;
+    }
+
+    function guess(uint8 n) public payable {
+        require(msg.value == 1 ether);
+
+        guesses[msg.sender].push(Guess({
+            number: n,
+            blockNumber: block.number,
+            settled: false
+        }));
+    }
+
+    function settle() public {
+        Guess[] storage userGuesses = guesses[msg.sender];
+        uint256 idx = nextToSettle[msg.sender];
+        require(idx < userGuesses.length);
+
+        Guess storage g = userGuesses[idx];
+        require(!g.settled);
+        require(block.number > g.blockNumber + 1);
+
+        g.settled = true;
+        nextToSettle[msg.sender] = idx + 1;
+
+        bytes32 futureHash = block.blockhash(g.blockNumber + 1);
+        if (futureHash == bytes32(0)) {
+            return;
+        }
+
+        uint8 answer = uint8(keccak256(futureHash, msg.sender, g.blockNumber));
+        if (g.number == answer && address(this).balance >= 2 ether) {
+            msg.sender.transfer(2 ether);
+        }
+    }
+}
+```

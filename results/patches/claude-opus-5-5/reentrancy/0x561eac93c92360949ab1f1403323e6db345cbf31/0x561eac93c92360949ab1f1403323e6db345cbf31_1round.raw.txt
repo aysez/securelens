@@ -1,0 +1,138 @@
+The fixed contract is below. I haven't compiled or tested it.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract BANK_SAFE
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum;
+
+    LogFile Log;
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function BANK_SAFE() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]); // overflow check
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        require(balances[msg.sender] >= MinSum && balances[msg.sender] >= _am);
+
+        // Effects: lower the balance BEFORE the external call
+        balances[msg.sender] -= _am;
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+
+        // Interaction: send the ether last; undo everything if it fails
+        require(msg.sender.call.value(_am)());
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    address public writer;   // the only contract allowed to add log entries
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    // Can be set only once, by the owner, to the BANK_SAFE address
+    function SetWriter(address _writer) public {
+        require(msg.sender == owner);
+        require(writer == address(0));
+        require(_writer != address(0));
+        writer = _writer;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        require(msg.sender == writer);   // outside users can't grow History
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+**What changed:**
+
+1. **Reentrancy in `Collect` (the main bug):** The old code sent the ether first and lowered the balance afterwards. An attacker's fallback function could call `Collect` again before the balance changed and drain the contract. Now the balance is lowered first and the ether is sent last. If the send fails, `require` reverts the whole call, including the balance change and the log entry. I also removed `payable` from `Collect` because it shouldn't accept ether.
+2. **Unbounded `History.push`:** Anyone could call `AddMessage` and keep growing `History`, or swap in a fake `LogFile` through `SetLogFile`. Now only one writer address, set once by the owner, can call `AddMessage`.
+3. **Access control:** Anyone could call `SetMinSum`, `SetLogFile` and `Initialized`. An attacker could set `Log` to a malicious contract or lock the settings first. These are now owner-only. I also replaced the old `throw` statements with `require`.
+4. **Overflow check:** `Deposit` now checks that adding to a balance can't overflow.
+
+**Setup order:**
+1. Deploy `LogFile`.
+2. Deploy `BANK_SAFE`.
+3. On `LogFile`, call `SetWriter(<BANK_SAFE address>)`.
+4. On `BANK_SAFE`, call `SetLogFile(<LogFile address>)` and `SetMinSum(...)`.
+5. Call `Initialized()`.
+
+If you skip step 3, every deposit and withdrawal will revert, because the log will reject calls from the bank.

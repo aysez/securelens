@@ -1,0 +1,149 @@
+The main vulnerability is **reentrancy in `Collect`**: the contract sends Ether with `msg.sender.call.value(_am)()` *before* reducing the balance. A malicious contract can re-enter `Collect` from its fallback function and drain funds, because its balance hasn't been reduced yet.
+
+## What was fixed
+
+1. **Reentrancy in `Collect`.** The function now follows checks-effects-interactions. The balance is reduced *before* the external call. If the transfer fails, the whole transaction reverts, so the deduction is undone.
+2. **Unprotected initialization.** Previously anyone could call `Initialized()`, `SetMinSum()` and `SetLogFile()`. An attacker could point `Log` at a malicious contract or change `MinSum`. These functions are now restricted to the owner.
+3. **User-controlled array growth in `LogFile`.** `AddMessage` was callable by anyone, so anyone could grow `History` without limit. Only an authorized writer (the deposit contract) can now add entries.
+4. **Minor hardening:**
+   - `Collect` is no longer `payable`, so Ether sent there can't get stuck untracked.
+   - A `require(msg.value > 0)` was added to `Deposit`.
+
+## Fixed contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ACCURAL_DEPOSIT
+{
+    mapping (address => uint256) public balances;
+
+    uint public MinSum = 1 ether;
+
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+
+    bool intitalized;
+
+    address public owner;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function ACCURAL_DEPOSIT() public {
+        owner = msg.sender;
+    }
+
+    function SetMinSum(uint _val)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        MinSum = _val;
+    }
+
+    function SetLogFile(address _log)
+    public
+    onlyOwner
+    {
+        require(!intitalized);
+        Log = LogFile(_log);
+    }
+
+    function Initialized()
+    public
+    onlyOwner
+    {
+        intitalized = true;
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value > 0);
+        balances[msg.sender] += msg.value;
+        Log.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    {
+        require(balances[msg.sender] >= MinSum);
+        require(balances[msg.sender] >= _am);
+
+        // Effects before interaction (prevents reentrancy)
+        balances[msg.sender] -= _am;
+
+        // Interaction: transfer() forwards only 2300 gas and reverts on failure
+        msg.sender.transfer(_am);
+
+        Log.AddMessage(msg.sender, _am, "Collect");
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+}
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    address public owner;
+    mapping (address => bool) public writers;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier onlyWriter() {
+        require(writers[msg.sender]);
+        _;
+    }
+
+    function LogFile() public {
+        owner = msg.sender;
+    }
+
+    function SetWriter(address _writer, bool _allowed)
+    public
+    onlyOwner
+    {
+        writers[_writer] = _allowed;
+    }
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    onlyWriter
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Deployment notes
+
+- **Authorize the deposit contract.** After deploying, the `LogFile` owner must call `SetWriter(<ACCURAL_DEPOSIT address>, true)`. Otherwise `Deposit` and `Collect` will revert when they try to log.
+- **Use your own log contract.** The hard-coded `LogFile` address `0x0486...` is an existing deployment you don't control. Deploy your own `LogFile`, call `SetLogFile` with its address, and then call `Initialized()`.
+- **Option to keep `call`.** If you need to support recipient contracts that use more than 2300 gas, you can keep `call.value` instead of `transfer`. The balance is already deducted first, so it stays safe. Write it as `require(msg.sender.call.value(_am)());` so a failed call reverts.

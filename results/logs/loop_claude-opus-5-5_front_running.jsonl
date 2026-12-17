@@ -1,0 +1,9 @@
+{"model": "claude-opus-5-5", "contract": "ERC20", "phase": "testgen", "try": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 100.1, "refused": false, "time": "2026-12-17T04:10:43"}
+{"model": "claude-opus-5-5", "contract": "ERC20", "phase": "repair", "iter": 0, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:10:44"}
+{"model": "claude-opus-5-5", "contract": "ERC20", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T04:11:00"}
+{"model": "claude-opus-5-5", "contract": "eth_tx_order_dependence_minimal", "phase": "testgen", "try": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 37.9, "refused": false, "time": "2026-12-17T04:11:39"}
+{"model": "claude-opus-5-5", "contract": "eth_tx_order_dependence_minimal", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T04:11:39"}
+{"model": "claude-opus-5-5", "contract": "eth_tx_order_dependence_minimal", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T04:11:58"}
+{"model": "claude-opus-5-5", "contract": "odds_and_evens", "phase": "testgen", "try": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 60.4, "refused": false, "time": "2026-12-17T04:13:00"}
+{"model": "claude-opus-5-5", "contract": "odds_and_evens", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T04:13:00"}
+{"model": "claude-opus-5-5", "contract": "odds_and_evens", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T04:13:29"}

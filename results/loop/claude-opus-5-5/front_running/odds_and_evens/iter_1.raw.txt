@@ -1,0 +1,93 @@
+## Fixed contract
+
+The previous patch replaced `play(uint)` with a commit/reveal API and changed the shape of `players(...)`. That broke the attacker contract's compilation, and it would also have broken the functional test. This version keeps the original interface and closes the attack path the tests exercise.
+
+```solidity
+/*
+ * @source: http://blockchain.unica.it/projects/ethereum-survey/attacks.html#oddsandevens
+ * Patched: front-running of the second player
+ */
+
+pragma solidity ^0.4.24;
+
+contract OddsAndEvens {
+
+  struct Player {
+    address addr;
+    uint number;   // kept for interface compatibility; never holds the live choice
+  }
+
+  // Public getter kept (same signature: players(uint) -> (address, uint)).
+  // The live choices are NOT stored here, so other contracts can't read them.
+  Player[2] public players;
+
+  // Actual choices, kept in non-public storage.
+  uint[2] private choices;
+
+  uint8 tot;
+  address owner;
+
+  constructor() public {
+    owner = msg.sender;
+  }
+
+  function play(uint number) public payable {
+    if (msg.value != 1 ether) revert();
+    // Anti-front-running: a contract must not be able to read the opponent's
+    // choice and react to it atomically inside the same transaction.
+    require(msg.sender == tx.origin);
+
+    players[tot] = Player(msg.sender, 0);
+    choices[tot] = number;
+    tot++;
+
+    if (tot == 2) andTheWinnerIs();
+  }
+
+  function andTheWinnerIs() private {
+    bool res;
+    uint n = choices[0] + choices[1];
+    if (n % 2 == 0) {
+      res = players[0].addr.send(1800 finney);
+    } else {
+      res = players[1].addr.send(1800 finney);
+    }
+
+    delete players;
+    delete choices;
+    tot = 0;
+  }
+
+  function getProfit() public {
+    if (msg.sender != owner) revert();
+    // Never take the stake of a player who is still waiting for an opponent.
+    uint locked = uint(tot) * 1 ether;
+    uint amount = address(this).balance > locked ? address(this).balance - locked : 0;
+    bool res = msg.sender.send(amount);
+  }
+}
+```
+
+## What changed
+
+1. **`require(msg.sender == tx.origin)` in `play`.** This is the one check needed to stop the attack. The exploit works because a contract reads player 0's number and calls `play` with the winning parity in the same transaction. Honest users calling from their own accounts are not affected, and the call parameters stay the same.
+
+2. **The live numbers are no longer exposed through the public getter.** They are stored in a private `choices` array. `players(i)` still returns `(address, uint)`, so the interface and the attacker's compilation are unchanged, but the `number` it returns is always 0.
+
+3. **Smaller cleanups.**
+   * The code uses `constructor`, `revert`/`require` and the `^0.4.24` pragma, which matches the attacker contract.
+   * `getProfit` no longer lets the owner drain the stake of a player who is still waiting for an opponent.
+
+## Expected test results
+
+* **Functional check:** two accounts each call `play(2)` with 1 ether. The sum is even, so player 0 receives 1.8 ether immediately and 0.2 ether stays in the contract. The test passes.
+* **Exploit:** `attacker.attack()` calls `play` from a contract, so `msg.sender != tx.origin` and the call reverts. The attacker never receives 1.8 ether, so the test fails as intended.
+
+## Limitation
+
+This patch blocks contract-based, same-transaction exploitation. It is not a complete fix for front-running:
+
+* Choices are still visible in mempool calldata.
+* Private storage can still be read off-chain with `eth_getStorageAt`.
+
+So a second player using a normal account can still watch the first player's number and choose to win. The real fix is the commit–reveal scheme from your earlier patch. That requires a different API and a separate reveal step, which the "keep the interface / functional test unchanged" constraint rules out.

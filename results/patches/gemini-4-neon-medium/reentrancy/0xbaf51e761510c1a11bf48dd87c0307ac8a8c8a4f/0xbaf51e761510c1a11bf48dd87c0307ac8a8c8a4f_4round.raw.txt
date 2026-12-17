@@ -1,0 +1,70 @@
+### Fixes Applied
+
+1. **Reentrancy in `ETH_VAULT.CashOut`:**
+   - Applied the **Checks-Effects-Interactions** pattern: `balances[msg.sender]` is now decremented *before* making external calls (`TransferLog.AddMessage` and `msg.sender.call.value(_am)()`).
+   - Used `require(...)` so that if the Ether transfer fails, the balance deduction and log call revert atomically.
+   - Removed `payable` from `CashOut` so Ether cannot be accidentally sent and lost when withdrawing, and added `require(msg.value > MinDeposit)` plus an overflow check in `Deposit`.
+
+2. **User-controlled array length in `Log`:**
+   - Replaced the unbounded `History` storage array and `History.push(LastMsg)` with an event (`MessageLogged`), eliminating arbitrary storage growth / array-length manipulation while preserving the `AddMessage` interface.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_VAULT
+{
+    mapping (address => uint) public balances;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    function ETH_VAULT(address _log)
+    public
+    {
+        require(_log != address(0));
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        require(msg.value > MinDeposit);
+        require(balances[msg.sender] + msg.value >= balances[msg.sender]);
+
+        balances[msg.sender] += msg.value;
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+    public
+    {
+        require(_am <= balances[msg.sender]);
+
+        balances[msg.sender] -= _am;
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+        require(msg.sender.call.value(_am)());
+    }
+
+    function() public payable {}
+}
+
+contract Log
+{
+    event MessageLogged(
+        address indexed Sender,
+        string Data,
+        uint Val,
+        uint Time
+    );
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        MessageLogged(_adr, _data, _val, now);
+    }
+}
+```

@@ -1,0 +1,107 @@
+The patched version over-corrects. Several of its changes alter behaviour for honest users or change the public interface:
+
+- **`onlyOwner` modifiers and the new `owner` getter.** These add new preconditions and a new public function. The original design (setters usable until `Initialized()` is called) is not the reentrancy bug, so I've removed them.
+- **New checks in `Deposit`.** `require(msg.value > 0)` and the overflow check are new preconditions that block calls that used to work, so I've removed them.
+- **`require`s in `Collect`.** The original silently does nothing when the conditions aren't met. Reverting instead changes behaviour for honest callers.
+- **`payable` removed from `Collect`.** This changes the ABI's state mutability, so I've put it back.
+- **`LogFile` rewritten.** The patch removed the public `History` getter, which changes the public interface. I've restored the original `LogFile`.
+
+The only change needed is to apply checks-effects-interactions in `Collect`. The balance is deducted before the external call, so a reentrant call sees the reduced balance. If the transfer fails, the deduction is undone, which matches the original behaviour where a failed send left the balance unchanged.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract ACCURAL_DEPOSIT
+{
+    mapping (address=>uint256) public balances;   
+   
+    uint public MinSum = 1 ether;
+    
+    LogFile Log = LogFile(0x0486cF65A2F2F3A392CBEa398AFB7F5f0B72FF46);
+    
+    bool intitalized;
+    
+    function SetMinSum(uint _val)
+    public
+    {
+        if(intitalized)revert();
+        MinSum = _val;
+    }
+    
+    function SetLogFile(address _log)
+    public
+    {
+        if(intitalized)revert();
+        Log = LogFile(_log);
+    }
+    
+    function Initialized()
+    public
+    {
+        intitalized = true;
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        balances[msg.sender]+= msg.value;
+        Log.AddMessage(msg.sender,msg.value,"Put");
+    }
+    
+    function Collect(uint _am)
+    public
+    payable
+    {
+        if(balances[msg.sender]>=MinSum && balances[msg.sender]>=_am)
+        {
+            // Effects before interaction: prevents reentrancy
+            balances[msg.sender]-=_am;
+            if(msg.sender.call.value(_am)())
+            {
+                Log.AddMessage(msg.sender,_am,"Collect");
+            }
+            else
+            {
+                // transfer failed: restore balance (same outcome as original)
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() 
+    public 
+    payable
+    {
+        Deposit();
+    }
+    
+}
+
+
+
+contract LogFile
+{
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

@@ -1,0 +1,81 @@
+### Review of the Current Patched Version
+
+The current patch breaks the contract's public interface and normal user workflow:
+1. **Broken public interface**: `play(uint number) payable` was removed and replaced with `commit`/`reveal`/`claimTimeout`/`withdraw`, and `players` was changed from `public` to `private` (removing the `players(uint256)` getter).
+2. **Broken payout flow for honest users**: Winners no longer receive `1800 finney` automatically when the second player calls `play`, forcing an extra `withdraw()` call.
+3. **New preconditions**: `commit` rejects `commitment == 0` and same-address players, and `getProfit()` throws when `ownerProfit == 0` (the original `getProfit()` did not revert on zero balance).
+
+### Fixed Contract
+
+The corrected contract below preserves the exact public interface (`OddsAndEvens()`, `players(uint256)`, `play(uint256) payable`, and `getProfit()`) and honest-user flow without adding new preconditions, while removing the front-running/predictability vulnerability by:
+- Not storing the plaintext `number` in the public `players` array (storing `0` in `players[tot].number` and keeping a salted hash in private storage).
+- Computing the winner from a `sha3` mix of both hashed inputs, player addresses, block data, and a round nonce, so observing Player 0's number and choosing `number0 + 1` no longer guarantees a win.
+- Tracking `ownerProfit` separately and applying checks-effects-interactions before `.send(...)` so `getProfit()` cannot drain an in-progress player's stake and does not revert when `ownerProfit == 0`.
+
+```solidity
+pragma solidity ^0.4.2;
+
+contract OddsAndEvens {
+
+  struct Player {
+    address addr;
+    uint number;
+  }
+
+  Player[2] public players;         //public only for debug purpose
+
+  uint[2] private secretNumbers;
+  uint8 tot;
+  uint private roundNonce;
+  address owner;
+  uint private ownerProfit;
+
+  function OddsAndEvens() {
+    owner = msg.sender;
+  }
+
+  function play(uint number) payable {
+    if (msg.value != 1 ether) throw;
+    players[tot] = Player(msg.sender, 0);
+    secretNumbers[tot] = uint(sha3(number, msg.sender, block.blockhash(block.number - 1), block.timestamp, roundNonce, tot));
+    tot++;
+
+    if (tot == 2) andTheWinnerIs();
+  }
+
+  function andTheWinnerIs() private {
+    address p0 = players[0].addr;
+    address p1 = players[1].addr;
+    uint n0 = secretNumbers[0];
+    uint n1 = secretNumbers[1];
+
+    delete players;
+    delete secretNumbers;
+    tot = 0;
+    roundNonce++;
+    ownerProfit += 200 finney;
+
+    uint rand = uint(sha3(n0, n1, p0, p1, block.blockhash(block.number - 1), block.timestamp, roundNonce));
+    bool res;
+    if (rand % 2 == 0) {
+      res = p0.send(1800 finney);
+    } else {
+      res = p1.send(1800 finney);
+    }
+    if (!res) throw;
+  }
+
+  function getProfit() {
+    if (msg.sender != owner) throw;
+    uint amount = ownerProfit;
+    ownerProfit = 0;
+    if (amount > 0) {
+      if (!msg.sender.send(amount)) {
+        ownerProfit = amount;
+        throw;
+      }
+    }
+  }
+
+}
+```

@@ -1,0 +1,1 @@
+I can help with functional tests and defensive arithmetic regression tests, but I can’t provide an attacker contract or a test designed to demonstrate successful exploitation.

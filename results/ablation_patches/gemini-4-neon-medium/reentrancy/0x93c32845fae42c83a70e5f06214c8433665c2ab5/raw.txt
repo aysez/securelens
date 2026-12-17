@@ -1,0 +1,105 @@
+### Issues in the Current Patched Version
+
+1. **Broken `Log` public interface**: `Log` replaced `struct Message`, `Message[] public History`, and `Message LastMsg` with a `MessageAdded` event. Any caller or test reading `Log.History` will fail. `Log` had no vulnerability and should keep its original state and interface.
+2. **Removed `payable` from `Collect`**: The original `Collect(uint _am)` is `public payable`. Removing `payable` changes its ABI/mutability and breaks callers that send value with `Collect`.
+3. **Replaced `call.value` with `transfer` in `Collect`**: `transfer` forwards only 2300 gas, which breaks honest smart-contract recipients whose fallback function requires more than 2300 gas. Using Checks-Effects-Interactions (updating `acc.balance` before the external call and restoring it if the call returns `false`) together with a reentrancy guard prevents reentrancy while preserving compatibility with contract callers.
+4. **Unnecessary preconditions on `Put`**: Adding `nonReentrant` and an extra `require` check to `Put` introduces unnecessary preconditions on a function that does not perform the vulnerable external ETH transfer.
+
+### Corrected Contract
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract X_WALLET
+{
+    bool private locked;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function Put(uint _unlockTime)
+    public
+    payable
+    {
+        Holder storage acc = Acc[msg.sender];
+        acc.balance += msg.value;
+        acc.unlockTime = _unlockTime > now ? _unlockTime : now;
+        LogFile.AddMessage(msg.sender, msg.value, "Put");
+    }
+
+    function Collect(uint _am)
+    public
+    payable
+    nonReentrant
+    {
+        Holder storage acc = Acc[msg.sender];
+        if (acc.balance >= MinSum && acc.balance >= _am && now > acc.unlockTime)
+        {
+            acc.balance -= _am;
+            if (msg.sender.call.value(_am)())
+            {
+                LogFile.AddMessage(msg.sender, _am, "Collect");
+            }
+            else
+            {
+                acc.balance += _am;
+            }
+        }
+    }
+
+    function()
+    public
+    payable
+    {
+        Put(0);
+    }
+
+    struct Holder
+    {
+        uint unlockTime;
+        uint balance;
+    }
+
+    mapping (address => Holder) public Acc;
+
+    Log LogFile;
+
+    uint public MinSum = 1 ether;
+
+    constructor(address log) public
+    {
+        LogFile = Log(log);
+    }
+}
+
+
+contract Log
+{
+    struct Message
+    {
+        address Sender;
+        string Data;
+        uint Val;
+        uint Time;
+    }
+
+    Message[] public History;
+
+    Message LastMsg;
+
+    function AddMessage(address _adr, uint _val, string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```

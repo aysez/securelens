@@ -1,0 +1,61 @@
+## Vulnerability: Integer Overflow in `increaseLockTime`
+
+In Solidity versions before 0.8, arithmetic doesn't revert on overflow. Because `lockTime` is a `uint256`, an attacker can pass
+
+```
+_secondsToIncrease = 2**256 - lockTime[msg.sender]
+```
+
+The addition wraps around to `0`, so `now > lockTime[msg.sender]` passes immediately and the attacker can withdraw right away, bypassing the timelock.
+
+`balances[msg.sender] += msg.value` in `deposit()` has the same unchecked-addition problem, so it should be guarded too.
+
+## Fixed Contract
+
+```solidity
+pragma solidity ^0.4.10;
+
+library SafeMath {
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 c = a + b;
+        require(c >= a); // reverts on overflow
+        return c;
+    }
+}
+
+contract TimeLock {
+    using SafeMath for uint256;
+
+    mapping(address => uint) public balances;
+    mapping(address => uint) public lockTime;
+
+    function deposit() public payable {
+        balances[msg.sender] = balances[msg.sender].add(msg.value);
+        lockTime[msg.sender] = now.add(1 weeks);
+    }
+
+    function increaseLockTime(uint _secondsToIncrease) public {
+        lockTime[msg.sender] = lockTime[msg.sender].add(_secondsToIncrease);
+    }
+
+    function withdraw() public {
+        require(balances[msg.sender] > 0);
+        require(now > lockTime[msg.sender]);
+
+        uint transferValue = balances[msg.sender];
+        balances[msg.sender] = 0;           // effects before interaction
+        msg.sender.transfer(transferValue);
+    }
+}
+```
+
+> **Note:** The `pure` modifier needs compiler version ≥ 0.4.17. On an older 0.4.x compiler, replace `pure` with `constant`, or simply remove it.
+
+## What Changed
+
+1. **SafeMath library:** Every addition now checks `c >= a`, so any overflow reverts the transaction.
+2. **`increaseLockTime`:** Uses `.add()`, so the lock time can no longer wrap to a small value.
+3. **`deposit`:** The balance and lock-time additions also use `.add()`.
+4. **`withdraw`:** Already follows the checks-effects-interactions pattern by zeroing the balance before transferring. It is unchanged.
+
+**Alternative:** If you can upgrade to `pragma solidity ^0.8.0`, overflow checks are built into the language. The original logic would then revert on overflow without SafeMath, though you'd need to replace `now` with `block.timestamp` and `msg.sender` with `payable(msg.sender)`.

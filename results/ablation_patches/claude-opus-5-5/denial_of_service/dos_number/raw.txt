@@ -1,0 +1,73 @@
+The main problem with the current patch is that it breaks the contract's public interface and locks out honest users:
+
+* `onlyOwner` on `insertNnumbers` and `clear` blocks every non-owner caller.
+* `clearDOS` was removed.
+* `owner`, `MAX_INSERT_PER_TX`, `MAX_ELEMENTS` and `shrinkArray` were added as new public functions and getters.
+* The `numbers <= 100` and `MAX_ELEMENTS` checks make inserts revert where they used to succeed.
+
+**Root cause.** The real denial-of-service risk is the shared storage array. Once it grows large, `array = new uint[](0)` (and also `array.length = 0`) has to zero every storage slot. That costs gas in proportion to the array's size, so past a certain point `clearDOS` can never fit in a block. The contract can then never be reset.
+
+**Fix.** Store the elements in a mapping and track the "physical" length in a separate counter. Clearing then means resetting counters, which takes constant gas no matter how many elements were stored. Each insert iteration also has a fixed, small cost: one or two storage writes, with no array growth or bounds checks. A large `numbers` therefore only spends the caller's own gas on their own transaction. It can no longer push shared state into a condition that cannot be recovered.
+
+All functions and their visibility stay exactly as in the original. No access control or extra `require` is added. The only checks remaining are the original `numElements > 1500` checks.
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosNumber {
+
+    uint numElements = 0;
+
+    // Elements are kept in a mapping instead of a dynamic storage array.
+    // `realLength` plays the role of the old `array.length` (number of
+    // physically allocated slots). Resetting it is O(1), so no operation
+    // ever has to iterate over / delete the whole data set.
+    mapping(uint => uint) array;
+    uint realLength = 0;
+
+    function insertNnumbers(uint value, uint numbers) public {
+        // Each iteration does constant, small work (no array resizing),
+        // and the loop only consumes the caller's own transaction gas;
+        // it cannot make shared state unusable for anyone else.
+        for (uint i = 0; i < numbers; i++) {
+            if (numElements == realLength) {
+                realLength += 1;
+            }
+            array[numElements++] = value;
+        }
+    }
+
+    function clear() public {
+        require(numElements > 1500);
+        numElements = 0;
+    }
+
+    // Previously `array = new uint[](0)` zeroed every storage slot, which
+    // costs gas linear in the array size and eventually exceeds the block
+    // gas limit, permanently blocking the reset. Now it is O(1): stale
+    // mapping entries are unreachable (index >= realLength) and are simply
+    // overwritten by later inserts.
+    function clearDOS() public {
+        require(numElements > 1500);
+        realLength = 0;
+        numElements = 0;
+    }
+
+    function getLengthArray() public view returns (uint) {
+        return numElements;
+    }
+
+    function getRealLengthArray() public view returns (uint) {
+        return realLength;
+    }
+}
+```
+
+**Behaviour preserved.** `insertNnumbers`, `clear`, `clearDOS`, `getLengthArray` and `getRealLengthArray` return the same values as the original in every sequence of calls:
+
+* After `clear`, `getRealLengthArray()` keeps the old length, just as before.
+* After `clearDOS`, both getters return 0, just as before.
+
+The difference is that clearing now costs constant gas, so the reset path can never become permanently uncallable.
+
+If your benchmark specifically requires a per-call cap on the loop, you can add a generous bound such as `require(numbers <= 1000)`. I left it out because it would add a new precondition for honest users, and it isn't needed to stop the state-locking DoS.

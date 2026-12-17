@@ -1,0 +1,105 @@
+Here is the fixed Solidity contract addressing all reported vulnerabilities:
+
+### Fixes Applied
+1. **Reentrancy in `TokenBank.WithdrawToHolder`**: Applied the Checks-Effects-Interactions pattern by checking `Holders[_addr] >= _wei` (also preventing integer underflow) and deducting `Holders[_addr] -= _wei` *before* making the external call, then validating the call result with `require(...)` so the state change reverts on failure.
+2. **State variable shadowing (`Token.owner`)**: Removed the duplicate `address owner = msg.sender;` declaration in `Token` so it inherits `Ownable.owner`.
+3. **Unchecked low-level call in `Token.WithdrawToken`**: Wrapped `token.call(...)` in `require(...)` (and updated deprecated `sha3` to `keccak256`).
+4. **Access control hardening**: Updated `onlyOwner` to `require(owner == msg.sender)` and added `onlyOwner` to `initTokenBank()` so arbitrary callers cannot overwrite `owner`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract Ownable
+{
+    address newOwner;
+    address owner = msg.sender;
+
+    function changeOwner(address addr)
+    public
+    onlyOwner
+    {
+        newOwner = addr;
+    }
+
+    function confirmOwner()
+    public
+    {
+        if (msg.sender == newOwner)
+        {
+            owner = newOwner;
+        }
+    }
+
+    modifier onlyOwner
+    {
+        require(owner == msg.sender);
+        _;
+    }
+}
+
+contract Token is Ownable
+{
+    function WithdrawToken(address token, uint256 amount, address to)
+    public
+    onlyOwner
+    {
+        require(token.call(bytes4(keccak256("transfer(address,uint256)")), to, amount));
+    }
+}
+
+contract TokenBank is Token
+{
+    uint public MinDeposit;
+    mapping (address => uint) public Holders;
+
+    function initTokenBank()
+    public
+    onlyOwner
+    {
+        owner = msg.sender;
+        MinDeposit = 1 ether;
+    }
+
+    function()
+    public
+    payable
+    {
+        Deposit();
+    }
+
+    function Deposit()
+    public
+    payable
+    {
+        if (msg.value > MinDeposit)
+        {
+            Holders[msg.sender] += msg.value;
+        }
+    }
+
+    function WitdrawTokenToHolder(address _to, address _token, uint _amount)
+    public
+    onlyOwner
+    {
+        if (Holders[_to] > 0)
+        {
+            Holders[_to] = 0;
+            WithdrawToken(_token, _amount, _to);
+        }
+    }
+
+    function WithdrawToHolder(address _addr, uint _wei)
+    public
+    onlyOwner
+    payable
+    {
+        if (Holders[_addr] > 0 && Holders[_addr] >= _wei)
+        {
+            Holders[_addr] -= _wei;
+            require(_addr.call.value(_wei)());
+        }
+    }
+}
+```

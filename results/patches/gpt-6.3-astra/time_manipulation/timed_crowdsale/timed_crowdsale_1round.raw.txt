@@ -1,0 +1,20 @@
+```solidity
+pragma solidity ^0.4.25;
+
+contract TimedCrowdsale {
+    uint256 public endBlock;
+
+    constructor(uint256 _endBlock) public {
+        require(_endBlock > block.number, "Invalid end block");
+        endBlock = _endBlock;
+    }
+
+    function isSaleFinished() public view returns (bool) {
+        return block.number >= endBlock;
+    }
+}
+```
+
+**Fix:** Replaced `block.timestamp` with `block.number` to avoid timestamp manipulation. The ending block is specified at deployment.
+
+**Note:** Block-based deadlines approximate elapsed time and cannot guarantee an exact calendar deadline.

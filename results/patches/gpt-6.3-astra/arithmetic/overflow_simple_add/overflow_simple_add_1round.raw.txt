@@ -1,0 +1,14 @@
+```solidity
+pragma solidity 0.4.25;
+
+contract Overflow_Add {
+    uint256 public balance = 1;
+
+    function add(uint256 deposit) public {
+        require(deposit <= uint256(-1) - balance, "Integer overflow");
+        balance += deposit;
+    }
+}
+```
+
+The `require` statement prevents integer overflow by ensuring the addition cannot exceed the maximum `uint256` value.

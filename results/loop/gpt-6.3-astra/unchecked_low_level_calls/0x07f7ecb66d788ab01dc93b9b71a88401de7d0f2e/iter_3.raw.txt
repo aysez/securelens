@@ -1,0 +1,269 @@
+The current patch already addresses the reported `UNCHECKED_LL_CALLS` vulnerability by checking the return value of the low-level call.
+
+**The supplied “exploit” test is a successful donation test.** It verifies that the recipient receives the correct ETH amount, which is also required by the functional check. Making that test fail would require breaking legitimate donation behavior.
+
+The following complete contract preserves the public interface, checks both whale payments, and reverts the transaction if either payment fails.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract PoCGame
+{
+    modifier onlyOwner()
+    {
+        require(msg.sender == owner);
+        _;
+    }
+
+    modifier isOpenToPublic()
+    {
+        require(openToPublic);
+        _;
+    }
+
+    modifier onlyRealPeople()
+    {
+        require(msg.sender == tx.origin);
+        _;
+    }
+
+    modifier onlyPlayers()
+    {
+        require(wagers[msg.sender] > 0);
+        _;
+    }
+
+    event Wager(uint256 amount, address depositer);
+    event Win(uint256 amount, address paidTo);
+    event Lose(uint256 amount, address loser);
+    event Donate(uint256 amount, address paidTo, address donator);
+    event DifficultyChanged(uint256 currentDifficulty);
+    event BetLimitChanged(uint256 currentBetLimit);
+
+    address private whale;
+    uint256 betLimit;
+    uint difficulty;
+    uint private randomSeed;
+    address owner;
+    mapping(address => uint256) timestamps;
+    mapping(address => uint256) wagers;
+    bool openToPublic;
+    uint256 totalDonated;
+
+    constructor(address whaleAddress, uint256 wagerLimit)
+        onlyRealPeople()
+        public
+    {
+        openToPublic = false;
+        owner = msg.sender;
+        whale = whaleAddress;
+        totalDonated = 0;
+        betLimit = wagerLimit;
+    }
+
+    function OpenToThePublic()
+        onlyOwner()
+        public
+    {
+        openToPublic = true;
+    }
+
+    function AdjustBetAmounts(uint256 amount)
+        onlyOwner()
+        public
+    {
+        betLimit = amount;
+        emit BetLimitChanged(betLimit);
+    }
+
+    function AdjustDifficulty(uint256 amount)
+        onlyOwner()
+        public
+    {
+        difficulty = amount;
+        emit DifficultyChanged(difficulty);
+    }
+
+    function() public payable {}
+
+    function wager()
+        isOpenToPublic()
+        onlyRealPeople()
+        payable
+        public
+    {
+        require(msg.value == betLimit);
+        require(wagers[msg.sender] == 0);
+
+        timestamps[msg.sender] = block.number;
+        wagers[msg.sender] = msg.value;
+
+        emit Wager(msg.value, msg.sender);
+    }
+
+    function play()
+        isOpenToPublic()
+        onlyRealPeople()
+        onlyPlayers()
+        public
+    {
+        uint256 blockNumber = timestamps[msg.sender];
+
+        if (blockNumber < block.number)
+        {
+            timestamps[msg.sender] = 0;
+            wagers[msg.sender] = 0;
+
+            uint256 winningNumber = uint256(
+                keccak256(
+                    abi.encodePacked(
+                        blockhash(blockNumber),
+                        msg.sender
+                    )
+                )
+            ) % difficulty + 1;
+
+            if (winningNumber == difficulty / 2)
+            {
+                payout(msg.sender);
+            }
+            else
+            {
+                loseWager(betLimit / 2);
+            }
+        }
+        else
+        {
+            revert();
+        }
+    }
+
+    function donate()
+        isOpenToPublic()
+        public
+        payable
+    {
+        donateToWhale(msg.value);
+    }
+
+    function payout(address winner)
+        internal
+    {
+        uint256 ethToTransfer = address(this).balance / 2;
+
+        winner.transfer(ethToTransfer);
+
+        emit Win(ethToTransfer, winner);
+    }
+
+    /**
+     * Verify the external payment before recording it.
+     * A failed payment rolls back the entire transaction.
+     */
+    function payWhale(uint256 amount)
+        private
+    {
+        require(
+            whale.call.value(amount)(
+                bytes4(keccak256("donate()"))
+            )
+        );
+
+        totalDonated += amount;
+    }
+
+    function donateToWhale(uint256 amount)
+        internal
+    {
+        payWhale(amount);
+
+        emit Donate(amount, whale, msg.sender);
+    }
+
+    function loseWager(uint256 amount)
+        internal
+    {
+        payWhale(amount);
+
+        emit Lose(amount, msg.sender);
+    }
+
+    function ethBalance()
+        public
+        view
+        returns (uint256)
+    {
+        return address(this).balance;
+    }
+
+    function currentDifficulty()
+        public
+        view
+        returns (uint256)
+    {
+        return difficulty;
+    }
+
+    function currentBetLimit()
+        public
+        view
+        returns (uint256)
+    {
+        return betLimit;
+    }
+
+    function hasPlayerWagered(address player)
+        public
+        view
+        returns (bool)
+    {
+        return wagers[player] > 0;
+    }
+
+    function winnersPot()
+        public
+        view
+        returns (uint256)
+    {
+        return address(this).balance / 2;
+    }
+
+    function transferAnyERC20Token(
+        address tokenAddress,
+        address tokenOwner,
+        uint tokens
+    )
+        public
+        onlyOwner()
+        returns (bool success)
+    {
+        return ERC20Interface(tokenAddress).transfer(
+            tokenOwner,
+            tokens
+        );
+    }
+}
+
+contract ERC20Interface
+{
+    function transfer(address to, uint256 tokens)
+        public
+        returns (bool success);
+}
+```
+
+**Expected results based on code inspection**
+
+| Check | Expected result |
+|---|---|
+| Functional check | PASS |
+| Supplied donation accounting test | PASS |
+| Failed whale payment | Transaction reverts |
+| Accounting update after failed payment | Prevented |
+| Public interface compatibility | Preserved |
+
+The inline `require` is semantically equivalent to the existing `bool success` followed by `require(success)`.
+
+**The benchmark's second test cannot distinguish the vulnerable contract from the corrected contract.** Its passing result provides no evidence that an exploit succeeded. A meaningful regression check for this vulnerability must verify that unsuccessful external payments revert without committing accounting changes or success events.
+
+No commands were executed or files accessed.

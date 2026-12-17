@@ -1,0 +1,47 @@
+The vulnerability occurs because the `supportsToken` modifier makes an external call (`Bank(msg.sender).supportsToken()`) before `_;` executes the body of `airDrop()`, where `tokenBalance[msg.sender] += 20` is updated. A malicious contract can re-enter `airDrop()` during the external call while its balance is still `0`, bypassing `hasNoBalance` and receiving multiple airdrops.
+
+### Fix
+Follow the **Checks-Effects-Interactions** pattern by moving `_;` before the external call in `supportsToken` so that `tokenBalance[msg.sender]` is updated before calling `Bank(msg.sender).supportsToken()`. If the external call re-enters `airDrop()`, `hasNoBalance` will revert; if the `require` check fails, the state change is rolled back.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract ModifierEntrancy {
+    mapping (address => uint) public tokenBalance;
+    string constant name = "Nu Token";
+
+    function airDrop() hasNoBalance supportsToken public {
+        tokenBalance[msg.sender] += 20;
+    }
+
+    modifier supportsToken() {
+        _;
+        require(keccak256(abi.encodePacked("Nu Token")) == Bank(msg.sender).supportsToken());
+    }
+
+    modifier hasNoBalance {
+        require(tokenBalance[msg.sender] == 0);
+        _;
+    }
+}
+
+contract Bank {
+    function supportsToken() external pure returns(bytes32) {
+        return(keccak256(abi.encodePacked("Nu Token")));
+    }
+}
+
+contract attack {
+    bool hasBeenCalled;
+    function supportsToken() external returns(bytes32) {
+        if(!hasBeenCalled) {
+            hasBeenCalled = true;
+            ModifierEntrancy(msg.sender).airDrop();
+        }
+        return(keccak256(abi.encodePacked("Nu Token")));
+    }
+    function call(address token) public {
+        ModifierEntrancy(token).airDrop();
+    }
+}
+```

@@ -1,0 +1,48 @@
+contract,patch,status,seconds,detail
+ERC20,ERC20_1round.sol,not_mitigated,2.2,[]
+ERC20,ERC20_2round.sol,not_mitigated,1.4,[]
+ERC20,ERC20_3round.sol,compile_fail,0.5,"ndenciesFrom (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:186:5)
+            at async Promise.all (index 78)
+            at Function.createFromResolvedFiles (/deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:15:5)
+        
+            Caused by: FileNotFoundError: File /work/sl/vendor/sb-heists/smartbugs-curated/0.4.x/contracts/dataset/front_running/SafeMath.sol not found
+                at getFileTrueCase (/deps/node_modules/hardhat/src/internal/util/fs-utils.ts:152:9)
+                at getFileTrueCase (/deps/node_modules/hardhat/src/internal/util/fs-utils.ts:143:9)
+                at getFileTrueCase (/deps/node_modules/hardhat/src/internal/util/fs-utils.ts:143:9)
+                at getFileTrueCase (/deps/node_modules/hardhat/src/internal/util/fs-utils.ts:143:9)
+                at getSourceNameTrueCase (/deps/node_modules/hardhat/src/utils/source-names.ts:215:22)
+                at validateSourceNameExistenceAndCasing (/deps/node_modules/hardhat/src/utils/source-names.ts:102:30)
+                at Resolver._validateSourceNameExistenceAndCasing (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:529:7)
+                at Resolver._resolveLocalSourceName (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:289:5)
+                at Resolver.resolveImport (/deps/node_modules/hardhat/src/internal/solidity/resolver.ts:189:24)
+                at /deps/node_modules/hardhat/src/internal/solidity/dependencyGraph.ts:188:28
+"
+ERC20,ERC20_4round.sol,not_mitigated,1.2,[]
+eth_tx_order_dependence_minimal,eth_tx_order_dependence_minimal_1round.sol,not_mitigated,1.5,[]
+eth_tx_order_dependence_minimal,eth_tx_order_dependence_minimal_2round.sol,not_mitigated,1.4,[]
+eth_tx_order_dependence_minimal,eth_tx_order_dependence_minimal_3round.sol,not_mitigated,1.3,[]
+eth_tx_order_dependence_minimal,eth_tx_order_dependence_minimal_4round.sol,not_mitigated,1.2,[]
+odds_and_evens,odds_and_evens_1round.sol,not_mitigated,1.5,[]
+odds_and_evens,odds_and_evens_2round.sol,compile_fail,0.7,"s on the left hand side (1) than on the right hand side (0).
+        bool res = msg.sender.transfer(this.balance);
+        ^------------------------------------------^
+
+contracts/dataset/front_running/odds_and_evens.sol:46:9: TypeError: Not enough components (0) in value to assign all variables (1).
+        bool res = msg.sender.transfer(this.balance);
+        ^------------------------------------------^
+
+Error HH600: Compilation failed
+HardhatError: HH600: Compilation failed
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:499:15)
+    at processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at OverriddenTaskDefinition._action (/deps/node_modules/@typechain/hardhat/src/index.ts:28:30)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1424:63)
+    at Environment._runTaskDefinition (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:359:14)
+    at Environment.run (/deps/node_modules/hardhat/src/internal/core/runtime-environment.ts:192:14)
+    at SimpleTaskDefinition.action (/deps/node_modules/hardhat/src/builtin-tasks/compile.ts:1504:7)
+"
+odds_and_evens,odds_and_evens_3round.sol,not_mitigated,1.2,[]
+odds_and_evens,odds_and_evens_4round.sol,not_mitigated,1.4,[]

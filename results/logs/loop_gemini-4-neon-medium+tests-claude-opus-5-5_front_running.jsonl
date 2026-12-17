@@ -1,0 +1,5 @@
+{"model": "gemini-4-neon-medium", "contract": "ERC20", "phase": "repair", "iter": 0, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:35:13"}
+{"model": "gemini-4-neon-medium", "contract": "eth_tx_order_dependence_minimal", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:35:15"}
+{"model": "gemini-4-neon-medium", "contract": "eth_tx_order_dependence_minimal", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:35:49"}
+{"model": "gemini-4-neon-medium", "contract": "odds_and_evens", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T05:35:51"}
+{"model": "gemini-4-neon-medium", "contract": "odds_and_evens", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": false, "llm_pass": true, "time": "2026-12-17T05:36:47"}

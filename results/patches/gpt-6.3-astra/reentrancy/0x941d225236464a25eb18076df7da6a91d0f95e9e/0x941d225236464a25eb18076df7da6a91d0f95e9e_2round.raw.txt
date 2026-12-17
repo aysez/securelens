@@ -1,0 +1,99 @@
+```solidity
+pragma solidity ^0.4.19;
+
+contract ETH_FUND
+{
+    mapping(address => uint) public balances;
+    mapping(address => uint) public lastBlock;
+
+    uint public MinDeposit = 1 ether;
+
+    Log TransferLog;
+
+    bool private locked = false;
+
+    modifier nonReentrant()
+    {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function ETH_FUND(address _log)
+        public
+    {
+        require(_log != address(0));
+        TransferLog = Log(_log);
+    }
+
+    function Deposit()
+        public
+        payable
+        nonReentrant
+    {
+        require(msg.value > MinDeposit);
+
+        uint newBalance = balances[msg.sender] + msg.value;
+        require(newBalance >= balances[msg.sender]);
+
+        balances[msg.sender] = newBalance;
+        lastBlock[msg.sender] = block.number;
+
+        TransferLog.AddMessage(msg.sender, msg.value, "Deposit");
+    }
+
+    function CashOut(uint _am)
+        public
+        nonReentrant
+    {
+        // Checks
+        require(_am > 0);
+        require(_am <= balances[msg.sender]);
+        require(block.number > lastBlock[msg.sender]);
+
+        // Effects
+        balances[msg.sender] -= _am;
+
+        // Interactions
+        require(msg.sender.call.value(_am)());
+
+        TransferLog.AddMessage(msg.sender, _am, "CashOut");
+    }
+
+    function()
+        public
+        payable
+    {
+        revert();
+    }
+}
+
+contract Log
+{
+    event Message(
+        address indexed Sender,
+        uint Val,
+        string Data,
+        uint Time
+    );
+
+    function AddMessage(address _adr, uint _val, string _data)
+        public
+    {
+        Message(_adr, _val, _data, now);
+    }
+}
+```
+
+### Security fixes
+
+- **Reentrancy:** Updates balances before transferring Ether, following the Checks-Effects-Interactions pattern.
+- **Cross-function reentrancy:** Applies a shared `nonReentrant` modifier to both `Deposit()` and `CashOut()`.
+- **Uncontrolled array growth:** Replaces the dynamic `History` array with an event.
+- **Failed transfers:** Uses `require()` to revert the transaction and restore the balance if the transfer fails.
+- **Integer overflow:** Checks balance addition explicitly.
+- **Denial of service:** Tracks the last deposit block separately for each account.
+- **Accidental deposits:** Rejects direct Ether transfers that would otherwise remain uncredited.
+
+**Note:** The contract retains Solidity `^0.4.19` compatibility. Logging now uses events, so the previous `History` getter is removed. The external logging contract must be trusted. The code has not been compiled or tested.

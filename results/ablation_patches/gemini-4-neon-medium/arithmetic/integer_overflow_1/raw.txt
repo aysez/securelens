@@ -1,0 +1,24 @@
+### Review of the Patched Version
+
+The current patched version correctly fixes the integer overflow vulnerability:
+
+- **Vulnerability fixed:** For unsigned 256-bit integers (`uint`), `sellerBalance + value` wraps modulo $2^{256}$. An overflow occurs if and only if the wrapped sum is strictly less than `sellerBalance`, so `require(sellerBalance + value >= sellerBalance)` reverts on every overflowing input and succeeds for all valid, non-overflowing additions.
+- **Interface & behavior preserved:** Keeping `pragma solidity ^0.4.15;`, `contract Overflow`, `uint private sellerBalance = 0;`, and `function add(uint value) public returns (bool)` preserves the original ABI and visibility (`public` was the implicit default in 0.4.15) without adding any unnecessary preconditions for honest callers.
+- **Minor improvement:** Storing `sellerBalance + value` in a local variable (`newBalance`) avoids performing the addition twice and follows the standard SafeMath addition pattern.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Overflow {
+    uint private sellerBalance = 0;
+
+    function add(uint value) public returns (bool) {
+        uint newBalance = sellerBalance + value;
+        require(newBalance >= sellerBalance);
+        sellerBalance = newBalance;
+        return true;
+    }
+}
+```

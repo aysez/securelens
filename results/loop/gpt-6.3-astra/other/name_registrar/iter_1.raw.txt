@@ -1,0 +1,40 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract NameRegistrar {
+    bool public unlocked = false;
+
+    struct NameRecord {
+        bytes32 name;
+        address mappedAddress;
+    }
+
+    mapping(address => NameRecord) public registeredNameRecord;
+    mapping(bytes32 => address) public resolve;
+
+    function register(bytes32 _name, address _mappedAddress) public {
+        require(unlocked);
+
+        registeredNameRecord[msg.sender] = NameRecord({
+            name: _name,
+            mappedAddress: _mappedAddress
+        });
+
+        resolve[_name] = _mappedAddress;
+    }
+}
+```
+
+The contract eliminates the uninitialized storage pointer and checks the lock before modifying state. It preserves the public interface and introduces no additional preconditions.
+
+**The reported test result is misinterpreted.** The supplied security test explicitly expects registration to revert and state to remain unchanged. A passing test therefore indicates that the attack was blocked.
+
+Expected results for this contract:
+
+- Functional check — **PASS**
+- Security regression test — **PASS**
+- Unauthorized registration — **REVERT**
+
+Your existing patch also fixes the vulnerability. Making the supplied security regression test fail would contradict its defensive assertions.
+
+The original contract provides no public unlocking mechanism, so the corrected contract retains that behavior.

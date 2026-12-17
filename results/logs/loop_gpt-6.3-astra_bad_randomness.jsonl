@@ -1,0 +1,20 @@
+{"model": "gpt-6.3-astra", "contract": "blackjack", "phase": "testgen", "try": 1, "status": "format", "func_ok": false, "exploit_ok": false, "llm_seconds": 5.4, "refused": false, "time": "2026-12-17T04:10:08"}
+{"model": "gpt-6.3-astra", "contract": "blackjack", "phase": "testgen", "try": 2, "status": "format", "func_ok": false, "exploit_ok": false, "llm_seconds": 16.0, "refused": false, "time": "2026-12-17T04:10:24"}
+{"model": "gpt-6.3-astra", "contract": "blackjack", "phase": "testgen", "try": 3, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 13.3, "refused": false, "time": "2026-12-17T04:10:39"}
+{"model": "gpt-6.3-astra", "contract": "blackjack", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T04:10:40"}
+{"model": "gpt-6.3-astra", "contract": "blackjack", "phase": "repair", "iter": 1, "status": "no_code", "time": "2026-12-17T04:10:59"}
+{"model": "gpt-6.3-astra", "contract": "etheraffle", "phase": "testgen", "try": 1, "status": "format", "func_ok": false, "exploit_ok": false, "llm_seconds": 7.0, "refused": false, "time": "2026-12-17T04:11:06"}
+{"model": "gpt-6.3-astra", "contract": "etheraffle", "phase": "testgen", "try": 2, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 12.5, "refused": false, "time": "2026-12-17T04:11:20"}
+{"model": "gpt-6.3-astra", "contract": "etheraffle", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T04:11:20"}
+{"model": "gpt-6.3-astra", "contract": "etheraffle", "phase": "repair", "iter": 1, "status": "no_code", "time": "2026-12-17T04:11:41"}
+{"model": "gpt-6.3-astra", "contract": "guess_the_random_number", "phase": "testgen", "try": 1, "status": "format", "func_ok": false, "exploit_ok": false, "llm_seconds": 9.3, "refused": false, "time": "2026-12-17T04:11:50"}
+{"model": "gpt-6.3-astra", "contract": "guess_the_random_number", "phase": "testgen", "try": 2, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 9.7, "refused": false, "time": "2026-12-17T04:12:01"}
+{"model": "gpt-6.3-astra", "contract": "guess_the_random_number", "phase": "repair", "iter": 0, "status": "compile_fail", "func_ok": false, "exploit_ok": false, "llm_pass": false, "time": "2026-12-17T04:12:02"}
+{"model": "gpt-6.3-astra", "contract": "guess_the_random_number", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:12:23"}
+{"model": "gpt-6.3-astra", "contract": "guess_the_random_number", "phase": "repair", "iter": 2, "status": "no_code", "time": "2026-12-17T04:12:34"}
+{"model": "gpt-6.3-astra", "contract": "old_blockhash", "phase": "testgen", "try": 1, "status": "format", "func_ok": false, "exploit_ok": false, "llm_seconds": 5.0, "refused": false, "time": "2026-12-17T04:12:39"}
+{"model": "gpt-6.3-astra", "contract": "old_blockhash", "phase": "testgen", "try": 2, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_seconds": 13.5, "refused": false, "time": "2026-12-17T04:12:54"}
+{"model": "gpt-6.3-astra", "contract": "old_blockhash", "phase": "repair", "iter": 0, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:12:55"}
+{"model": "gpt-6.3-astra", "contract": "old_blockhash", "phase": "repair", "iter": 1, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:13:07"}
+{"model": "gpt-6.3-astra", "contract": "old_blockhash", "phase": "repair", "iter": 2, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:13:21"}
+{"model": "gpt-6.3-astra", "contract": "old_blockhash", "phase": "repair", "iter": 3, "status": "ran", "func_ok": true, "exploit_ok": true, "llm_pass": false, "time": "2026-12-17T04:13:33"}

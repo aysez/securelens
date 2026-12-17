@@ -1,0 +1,36 @@
+The current patch fixes the unchecked call, but it adds `require(amount > 0)`. That is a new precondition. In the original contract, calling `withdraw()` with a zero balance succeeded as a no-op. With the patch, it reverts, which could break honest callers and regression tests.
+
+This version removes that `require` and keeps the two changes that fix the vulnerability:
+
+```solidity
+pragma solidity ^0.4.23;
+
+contract keepMyEther {
+    mapping(address => uint256) public balances;
+
+    function () payable public {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw() public {
+        uint256 amount = balances[msg.sender];
+
+        // Effects: zero the balance BEFORE the external call (Checks-Effects-Interactions),
+        // so re-entrant calls cannot withdraw the same funds again.
+        balances[msg.sender] = 0;
+
+        // Interaction: check the low-level call's return value.
+        // On failure the whole transaction reverts, including the balance reset above,
+        // so the user's funds are not lost.
+        require(msg.sender.call.value(amount)());
+    }
+}
+```
+
+What changed and why:
+
+1. **Unchecked low-level call (the reported bug).** The return value of `msg.sender.call.value(...)()` is now wrapped in `require`. In the original, a failed transfer was ignored and the balance was still set to 0, so the user silently lost their funds. Now a failed transfer reverts the whole transaction and the balance is restored.
+2. **Reentrancy.** The balance is set to 0 before the external call. This blocks a reentrancy attack that a checked `call.value` would otherwise allow.
+3. **No new precondition.** `require(amount > 0)` is removed. A zero-value `call` succeeds, so a withdrawal with a zero balance still works as a harmless no-op, just like the original.
+
+The public interface is unchanged: the contract name, the `balances` getter, the payable fallback and `withdraw()`.

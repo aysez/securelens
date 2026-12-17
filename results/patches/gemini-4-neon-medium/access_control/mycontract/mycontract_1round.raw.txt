@@ -1,0 +1,30 @@
+### Vulnerability Explanation
+1. **`tx.origin` Authorization (`SWC-115`)**: Using `tx.origin == owner` allows a phishing attack where a malicious contract tricks the `owner` into calling it, and that contract then calls `sendTo()`, passing the `tx.origin` check because the original transaction sender is `owner`.
+2. **Arbitrary ETH Send**: Because `sendTo` relied on `tx.origin` instead of `msg.sender`, the function lacked proper caller access control, allowing unauthorized contracts to drain funds to an arbitrary `receiver`.
+
+Replacing `tx.origin` with `msg.sender` ensures only the `owner` directly calling the function can transfer funds, resolving both findings. Additionally, `constructor()` replaces the deprecated constructor function syntax for Solidity `^0.4.24`, and a zero-address check is added for `receiver`.
+
+### Fixed Contract
+```solidity
+pragma solidity ^0.4.24;
+
+contract MyContract {
+
+    address public owner;
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(msg.sender == owner, "Caller is not the owner");
+        _;
+    }
+
+    function sendTo(address receiver, uint amount) public onlyOwner {
+        require(receiver != address(0), "Invalid receiver address");
+        receiver.transfer(amount);
+    }
+
+}
+```

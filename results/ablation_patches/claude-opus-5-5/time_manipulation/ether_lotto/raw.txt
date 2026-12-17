@@ -1,0 +1,156 @@
+## Review of the current patch
+
+The commit/reveal patch removes the `block.timestamp` randomness, but it does not meet the task's constraints:
+
+1. **The public interface is broken.** `play()` has been removed and replaced by `commit(bytes32)` and `reveal(bytes32)`. Honest users and tests that call `play()` with 10 wei now fail.
+2. **It adds new preconditions to the entry point**, such as one open ticket per player and the reveal-window checks.
+3. **Players can drop losing tickets.** A player can see the outcome before calling `reveal` and simply not reveal when they would lose. Unrevealed tickets just expire, so this costs nothing beyond the ticket already paid. It is a smaller issue, but it makes the game less fair.
+
+## Approach in the fix
+
+- **`play()` keeps its exact signature and its only check**, `assert(msg.value == TICKET_AMOUNT)`. It still adds the ticket to `pot`, as before.
+- **The outcome is no longer decided in the same transaction.** Each ticket is resolved using `blockhash(commitBlock + 1)`. That hash does not exist when the player calls `play()`, so neither the player nor a contract wrapping the call can know or choose the result. It is mixed with the player's address and the ticket index, so tickets in the same block get different outcomes.
+- **Tickets are settled in purchase order (FIFO).** Each `play()` call settles earlier tickets whose hash is now available, up to a fixed limit per call. Anyone can also call `settle()`. The winner receives the pot built up to and including their own ticket, minus the fee.
+- **Tickets that wait too long lose.** If a ticket is not settled within 256 blocks, its hash is no longer readable, and the ticket counts as a loss. This stops anyone from deliberately delaying settlement to force a known result.
+- **Winnings are paid by withdrawal.** Settlement can happen inside another user's transaction, so a recipient that rejects ETH could otherwise block everyone. Winners and the bank are credited instead and call `withdraw()`.
+
+```solidity
+pragma solidity ^0.4.15;
+
+/// @title Ethereum Lottery Game (fixed: no timestamp-based randomness).
+contract EtherLotto {
+
+    // Amount of ether needed for participating in the lottery.
+    uint constant TICKET_AMOUNT = 10;
+
+    // Fixed amount fee for each lottery game.
+    uint constant FEE_AMOUNT = 1;
+
+    // Upper bound on settlements processed per call (gas safety).
+    uint constant MAX_SETTLE_PER_CALL = 20;
+
+    // Address where fee is credited.
+    address public bank;
+
+    // Public jackpot (includes tickets that are not yet settled).
+    uint public pot;
+
+    struct Ticket {
+        address player;
+        uint commitBlock;
+    }
+
+    // FIFO queue of unsettled tickets: indices [head, tail).
+    mapping(uint => Ticket) public tickets;
+    uint public head;
+    uint public tail;
+
+    // Pull-payment balances.
+    mapping(address => uint) public pendingWithdrawals;
+
+    event TicketBought(address indexed player, uint indexed ticketId, uint commitBlock);
+    event Played(address indexed player, uint indexed ticketId, bool won, uint payout);
+    event Withdrawn(address indexed to, uint amount);
+
+    // Lottery constructor sets bank account from the smart-contract owner.
+    function EtherLotto() public {
+        bank = msg.sender;
+    }
+
+    // Public function for playing lottery. Same entry point and the same
+    // precondition as the original. The outcome is decided by the hash of
+    // a future block, so it cannot be predicted or chosen in this call.
+    function play() public payable {
+
+        // Participants must spend some fixed ether before playing lottery.
+        assert(msg.value == TICKET_AMOUNT);
+
+        // Resolve earlier tickets whose randomness is now available.
+        _settle(MAX_SETTLE_PER_CALL);
+
+        // Increase pot for each participant.
+        pot += msg.value;
+
+        tickets[tail] = Ticket(msg.sender, block.number);
+        TicketBought(msg.sender, tail, block.number);
+        tail++;
+    }
+
+    /// Anyone may trigger settlement of matured tickets.
+    function settle() public {
+        _settle(MAX_SETTLE_PER_CALL);
+    }
+
+    function _settle(uint maxCount) internal {
+        uint n = 0;
+        while (head < tail && n < maxCount) {
+            Ticket storage t = tickets[head];
+            uint target = t.commitBlock + 1;
+
+            // The hash of the target block is not available yet. Later
+            // tickets have later commit blocks, so stop here.
+            if (block.number <= target) {
+                break;
+            }
+
+            bool won = false;
+            // blockhash only works for the last 256 blocks.
+            // An expired ticket counts as a loss, so delaying settlement
+            // can never be used to force a known outcome.
+            if (block.number - target <= 256) {
+                bytes32 h = block.blockhash(target);
+                won = (uint(keccak256(h, t.player, head)) % 2) == 0;
+            }
+
+            // Money from tickets bought after this one stays in the pot.
+            uint later = (tail - head - 1) * TICKET_AMOUNT;
+            uint payout = 0;
+
+            if (won) {
+                uint prize = pot - later;            // >= TICKET_AMOUNT
+                payout = prize - FEE_AMOUNT;
+                pot = later;                         // restart jackpot
+                pendingWithdrawals[bank] += FEE_AMOUNT;
+                pendingWithdrawals[t.player] += payout;
+            }
+
+            Played(t.player, head, won, payout);
+
+            delete tickets[head];
+            head++;
+            n++;
+        }
+    }
+
+    /// Winners and the bank withdraw their funds (checks-effects-interactions).
+    function withdraw() public {
+        uint amount = pendingWithdrawals[msg.sender];
+        require(amount > 0);
+
+        pendingWithdrawals[msg.sender] = 0;
+        msg.sender.transfer(amount);
+
+        Withdrawn(msg.sender, amount);
+    }
+}
+```
+
+### Why the attack no longer works
+
+The original attack works by computing `sha3(block.timestamp) % 2` before or during the call, then calling `play()` only when the result is a win. With this fix, the result depends on the hash of the block after the ticket's block, which no one knows when `play()` runs. A contract that buys a ticket and checks the result in the same transaction learns nothing, because the ticket is never settled in that transaction.
+
+Settling later cannot be used to choose the outcome either:
+- Once the target block exists, its hash is fixed, so the time of settlement does not change the result.
+- After 256 blocks the ticket is always a loss.
+
+The one remaining source of influence is the producer of the target block, who could withhold that block. This is the standard limit of any scheme based on block hashes, and it is far weaker than the original flaw, where any caller could predict the outcome.
+
+### Behaviour for honest users
+
+- Calling `play()` with 10 wei is accepted.
+- Any other amount reverts.
+- `pot` increases by 10 per ticket.
+- `bank` is still the deployer.
+- About 50% of tickets win. A winner gets the pot up to their ticket minus the 1 wei fee, and the bank gets the fee.
+
+The only differences from the original are that the result arrives at least two blocks later, and funds are collected with `withdraw()` instead of being sent automatically.

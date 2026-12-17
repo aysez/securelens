@@ -1,0 +1,55 @@
+Here is the fixed contract addressing the reported vulnerabilities (state variable shadowing and unchecked low-level call return value), along with related access-control and accounting issues:
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Proxy {
+    address public Owner = msg.sender;
+
+    modifier onlyOwner {
+        require(msg.sender == Owner);
+        _;
+    }
+
+    function transferOwner(address _owner) public onlyOwner {
+        require(_owner != address(0));
+        Owner = _owner;
+    }
+
+    function proxy(address target, bytes data) public payable onlyOwner {
+        bool success = target.call.value(msg.value)(data);
+        require(success);
+    }
+}
+
+contract DepositProxy is Proxy {
+    mapping (address => uint256) public Deposits;
+
+    function () public payable { }
+
+    function Vault() public payable onlyOwner {
+        deposit();
+    }
+
+    function deposit() public payable {
+        if (msg.value > 0.5 ether) {
+            Deposits[msg.sender] += msg.value;
+        }
+    }
+
+    function withdraw(uint256 amount) public onlyOwner {
+        if (amount > 0 && Deposits[msg.sender] >= amount) {
+            Deposits[msg.sender] -= amount;
+            msg.sender.transfer(amount);
+        }
+    }
+}
+```
+
+### Summary of Fixes
+1. **Removed state variable shadowing (`Owner`)**: Removed the duplicate `address public Owner;` declaration from `DepositProxy` and made `Proxy.Owner` `public` so both contracts share the same `Owner` state variable.
+2. **Checked low-level `call` return value**: Captured the `bool` return value of `target.call.value(msg.value)(data)` in `Proxy.proxy` and enforced it with `require(success)`.
+3. **Hardened access control & accounting**:
+   - Restricted `proxy` and `Vault` with `onlyOwner` (and removed the `tx.origin` ownership takeover in `Vault`).
+   - Updated `onlyOwner` to revert via `require` instead of silently returning.
+   - Deducted `amount` from `Deposits[msg.sender]` before transferring Ether in `withdraw`.

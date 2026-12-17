@@ -1,0 +1,30 @@
+### Vulnerability
+
+In Solidity `^0.4.24`, `function Constructor() public` is **not** a constructor—it is a regular `public` function. Because anyone can call it at any time, an attacker can invoke `Constructor()` to overwrite `owner` with their own address and then call `withdraw()` to drain the contract's balance.
+
+### Fix
+
+Replace `function Constructor()` with the proper `constructor()` keyword (introduced in Solidity `0.4.22`), so it runs only once at deployment. Also, use `address(this).balance` and explicit `public` visibility on the fallback function to avoid `0.4.24` compiler warnings.
+
+```solidity
+pragma solidity ^0.4.24;
+
+contract Missing {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public {
+        owner = msg.sender;
+    }
+
+    function () public payable {}
+
+    function withdraw() public onlyowner {
+        owner.transfer(address(this).balance);
+    }
+}
+```

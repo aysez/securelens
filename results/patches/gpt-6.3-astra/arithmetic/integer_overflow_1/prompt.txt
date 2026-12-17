@@ -1,0 +1,20 @@
+Fix the vulnerability in the Solidity code.
+Provide the fixed contract"pragma solidity ^0.4.15;
+
+contract Overflow {
+uint private sellerBalance=0;
+
+function add(uint value) returns (bool){
+
+sellerBalance += value; 
+
+
+
+}
+
+
+
+
+
+}"
+Errors:

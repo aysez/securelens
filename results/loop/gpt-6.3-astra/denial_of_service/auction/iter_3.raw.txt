@@ -1,0 +1,40 @@
+```solidity
+pragma solidity ^0.4.15;
+
+contract DosAuction {
+    address public currentFrontrunner;
+    uint public currentBid;
+
+    mapping(address => uint) public pendingReturns;
+
+    function bid() public payable {
+        require(msg.value > currentBid);
+
+        address previousBidder = currentFrontrunner;
+        uint previousBid = currentBid;
+
+        currentFrontrunner = msg.sender;
+        currentBid = msg.value;
+
+        if (previousBidder != address(0)) {
+            if (!previousBidder.send(previousBid)) {
+                pendingReturns[previousBidder] += previousBid;
+            }
+        }
+    }
+
+    function withdraw() public {
+        uint amount = pendingReturns[msg.sender];
+        require(amount > 0);
+
+        pendingReturns[msg.sender] = 0;
+        require(msg.sender.call.value(amount)());
+    }
+}
+```
+
+The existing patch already prevents a failed refund from blocking subsequent bids. This version additionally allows recipients requiring more than the `transfer` gas stipend to withdraw their pending refunds, while clearing their balance before the external call.
+
+**The supplied tests contain no exploit test.** The `AuctionBidder` fallback accepts Ether, and the second test checks legitimate rejection of equal and lower bids. Both supplied tests should pass. Making the second test fail would break normal auction behavior.
+
+The reported exploit success therefore cannot be reconciled with the supplied test code.

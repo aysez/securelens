@@ -1,0 +1,12 @@
+{
+  "contract": "reentrancy_bonus",
+  "model": "gpt-6.3-astra",
+  "llm_calls": 3,
+  "test_tries": 3,
+  "iterations": 0,
+  "refusals": 0,
+  "tests_valid": false,
+  "history": [],
+  "llm_pass_final": false,
+  "seconds": 59.2
+}

@@ -1,0 +1,4 @@
+contract,patch,status,seconds,detail
+ether_lotto,ORIGINAL,not_mitigated,1.4,[]
+roulette,ORIGINAL,not_mitigated,1.1,[]
+timed_crowdsale,ORIGINAL,not_mitigated,1.2,[]

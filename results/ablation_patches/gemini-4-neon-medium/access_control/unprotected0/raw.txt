@@ -1,0 +1,29 @@
+The current patched version correctly fixes the access-control vulnerability by adding the `onlyowner` modifier to `changeOwner`, but it also introduces an unnecessary precondition (`require(_newOwner != address(0));`) that is not needed to stop the attack and would prevent an honest owner from transferring ownership to the zero address (e.g., to renounce ownership).
+
+Removing that extra `require` check yields the minimal fix:
+
+```solidity
+pragma solidity ^0.4.15;
+
+contract Unprotected {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Unprotected()
+        public
+    {
+        owner = msg.sender;
+    }
+
+    function changeOwner(address _newOwner)
+        public
+        onlyowner
+    {
+        owner = _newOwner;
+    }
+}
+```

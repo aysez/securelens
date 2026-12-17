@@ -1,0 +1,43 @@
+### Vulnerabilities Fixed
+
+1. **Arbitrary `delegatecall` & Storage Collision**: Removed `delegatecall` from both `withdraw()` and the fallback function, and converted `FibonacciLib` into a stateless `library` with an `internal pure` `fibonacci(uint start, uint n)` function. Previously, `FibonacciLib` had a different storage layout (`start` at slot 0 vs. `fibonacciLibrary` at slot 0 in `FibonacciBalance`), allowing attackers to overwrite `fibonacciLibrary` via the fallback `delegatecall` and drain the contract.
+2. **Arbitrary ETH Send**: Added an `owner` state variable initialized in the constructor and an `onlyOwner` modifier on `withdraw()` so only the contract owner can withdraw funds.
+3. **Uninitialized `calculatedFibNumber`**: Assigned `calculatedFibNumber` directly from `FibonacciLib.fibonacci(start, withdrawalCounter)` before transferring ETH, and added explicit `public` visibility to `withdraw()`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.22;
+
+library FibonacciLib {
+    function fibonacci(uint start, uint n) internal pure returns (uint) {
+        if (n == 0) return start;
+        else if (n == 1) return start + 1;
+        else return fibonacci(start, n - 1) + fibonacci(start, n - 2);
+    }
+}
+
+contract FibonacciBalance {
+    address public owner;
+    uint public calculatedFibNumber;
+    uint public start = 3;
+    uint public withdrawalCounter;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public payable {
+        owner = msg.sender;
+    }
+
+    function withdraw() public onlyOwner {
+        withdrawalCounter += 1;
+        calculatedFibNumber = FibonacciLib.fibonacci(start, withdrawalCounter);
+        uint amount = calculatedFibNumber * 1 ether;
+        require(address(this).balance >= amount);
+        msg.sender.transfer(amount);
+    }
+}
+```

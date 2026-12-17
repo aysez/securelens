@@ -1,0 +1,48 @@
+## Review of the current patch
+
+1. **`onlyowner` on `changeOwner`.** This is correct and is the actual fix. Without it, any caller could take ownership.
+2. **`require(_newOwner != address(0))`.** This should be removed. It is a new precondition that the attack does not require. In the original contract, the owner could call `changeOwner(0x0)`, for example to renounce ownership on purpose. The current patch makes that call revert, so the owner's legitimate behaviour changes. That breaks the rule against adding checks beyond what is needed to stop the attack.
+
+The minimal fix is to gate `changeOwner` with the existing `onlyowner` modifier and change nothing else.
+
+## Fixed contract
+
+```solidity
+/*
+ * @source: https://github.com/trailofbits/not-so-smart-contracts/blob/master/unprotected_function/Unprotected.sol
+ * @author: -
+ * @vulnerable_at_lines: 25
+ */
+
+pragma solidity ^0.4.15;
+
+contract Unprotected {
+    address private owner;
+
+    modifier onlyowner {
+        require(msg.sender == owner);
+        _;
+    }
+
+    function Unprotected()
+        public
+    {
+        owner = msg.sender;
+    }
+
+    // Fixed: only the current owner may transfer ownership
+    function changeOwner(address _newOwner)
+        public
+        onlyowner
+    {
+        owner = _newOwner;
+    }
+}
+```
+
+## Why this is correct
+
+- **Vulnerability removed:** a non-owner calling `changeOwner` now fails `require(msg.sender == owner)` and reverts, so ownership can no longer be hijacked.
+- **Honest behaviour preserved:** the owner can still transfer ownership to any address, including `address(0)` to renounce it, exactly as before.
+- **Interface unchanged:** the contract name, the parameterless constructor (`function Unprotected()`), and the signature of `changeOwner(address)` all stay the same. No events are added or removed.
+- **Compiler compatibility:** the constructor-as-function-name syntax stays valid under `^0.4.15`.

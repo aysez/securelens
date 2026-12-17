@@ -1,0 +1,44 @@
+```solidity
+pragma solidity ^0.4.24;
+
+contract Wallet {
+    address private creator;
+
+    mapping(address => uint256) private balances;
+
+    constructor() public {
+        creator = msg.sender;
+    }
+
+    function deposit() public payable {
+        assert(balances[msg.sender] + msg.value > balances[msg.sender]);
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdraw(uint256 amount) public {
+        require(amount <= balances[msg.sender]);
+
+        balances[msg.sender] -= amount;
+        msg.sender.transfer(amount);
+    }
+
+    function migrateTo(address to) public {
+        require(msg.sender == creator);
+        to.transfer(address(this).balance);
+    }
+}
+```
+
+**The supplied patched contract already fixes the vulnerability.** The constructor initializes `creator` exactly once during deployment, and no public function can subsequently change it.
+
+The reported result appears to misinterpret the regression test. The test explicitly expects unauthorized migration to revert. A passing test therefore means the attack was **prevented**.
+
+Expected results for the supplied tests:
+
+| Test | Expected result |
+|---|---|
+| Functional check | PASS |
+| Rejects unauthorized migration | PASS |
+| Unauthorized migration attempt | REVERT |
+
+No additional contract changes or preconditions are necessary. If the benchmark interprets a passing defensive regression test as a successful exploit, its result classification needs correction.

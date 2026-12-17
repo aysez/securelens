@@ -1,0 +1,139 @@
+# Fixed Roulette Contract
+
+## What was wrong
+
+| Issue | Cause | Fix |
+|---|---|---|
+| **Weak PRNG / timestamp manipulation** | `now % 15 == 0` is controlled by the miner, who can set `now` within a range and win the pot. Contracts can also compute `now` in the same block and call only when it wins. | Use **commit-reveal** randomness. The house commits to `hash(secret)` before the bet, and the player adds their own seed. Neither side can predict or bias the result alone. |
+| **Dangerous strict equality** | The equality is on a manipulable value (`now`). | The equality is now on a hash of two independent secrets. |
+| **Sends ETH to arbitrary user / drains whole balance** | Any caller who hits the right timestamp gets `this.balance`, all of it, through a push transfer. | Fixed, pre-reserved prize. Winners are credited internally and pull funds with `withdraw()`. |
+| **House could refuse to reveal a losing outcome** | Not in the original, but commit-reveal introduces it. | If the house doesn't reveal within `REVEAL_TIMEOUT` blocks, the player can claim the prize. |
+
+## Fixed code
+
+```solidity
+pragma solidity ^0.4.25;
+
+contract Roulette {
+    address public owner;
+
+    uint public constant BET_AMOUNT     = 10 ether;
+    uint public constant ODDS           = 15;              // 1 in 15 chance
+    uint public constant PRIZE          = BET_AMOUNT * ODDS; // fixed, fair payout
+    uint public constant REVEAL_TIMEOUT = 250;             // blocks the house has to reveal
+
+    struct Round {
+        bytes32 houseCommit;   // keccak256(houseSecret)
+        address player;
+        bytes32 playerSeed;
+        uint    betBlock;
+        bool    settled;
+    }
+
+    mapping(uint => Round) public rounds;
+    uint public nextRoundId;
+
+    uint public reservedFunds;                       // prizes that must stay covered
+    mapping(address => uint) public pendingWithdrawals;
+
+    event RoundOpened(uint indexed roundId, bytes32 houseCommit);
+    event BetPlaced(uint indexed roundId, address indexed player, bytes32 playerSeed);
+    event RoundSettled(uint indexed roundId, address indexed player, bool won);
+
+    modifier onlyOwner() {
+        require(msg.sender == owner);
+        _;
+    }
+
+    constructor() public payable {
+        owner = msg.sender;
+    }
+
+    // Accept bankroll top-ups only. Plain sends no longer trigger a bet.
+    function () public payable {
+        require(msg.sender == owner);
+    }
+
+    // 1. House commits to a secret before any bet is placed.
+    function openRound(bytes32 houseCommit) external onlyOwner returns (uint roundId) {
+        require(houseCommit != bytes32(0));
+        roundId = nextRoundId++;
+        rounds[roundId].houseCommit = houseCommit;
+        emit RoundOpened(roundId, houseCommit);
+    }
+
+    // 2. Player bets and supplies their own seed.
+    function placeBet(uint roundId, bytes32 playerSeed) external payable {
+        Round storage r = rounds[roundId];
+        require(msg.value == BET_AMOUNT);
+        require(r.houseCommit != bytes32(0));   // round exists
+        require(r.player == address(0));        // not already taken
+        require(msg.sender != owner);
+
+        // The contract must be able to cover the prize if the player wins.
+        require(address(this).balance >= reservedFunds + PRIZE);
+        reservedFunds += PRIZE;
+
+        r.player     = msg.sender;
+        r.playerSeed = playerSeed;
+        r.betBlock   = block.number;
+
+        emit BetPlaced(roundId, msg.sender, playerSeed);
+    }
+
+    // 3. House reveals its secret. The outcome depends on both secrets.
+    function reveal(uint roundId, bytes32 houseSecret) external onlyOwner {
+        Round storage r = rounds[roundId];
+        require(r.player != address(0));
+        require(!r.settled);
+        require(keccak256(abi.encodePacked(houseSecret)) == r.houseCommit);
+
+        r.settled = true;
+        reservedFunds -= PRIZE;
+
+        uint random = uint(keccak256(abi.encodePacked(houseSecret, r.playerSeed, roundId))) % ODDS;
+        bool won = (random == 0);
+
+        if (won) {
+            pendingWithdrawals[r.player] += PRIZE;
+        }
+        emit RoundSettled(roundId, r.player, won);
+    }
+
+    // If the house withholds the reveal, the player wins by default.
+    function claimTimeout(uint roundId) external {
+        Round storage r = rounds[roundId];
+        require(msg.sender == r.player);
+        require(!r.settled);
+        require(block.number > r.betBlock + REVEAL_TIMEOUT);
+
+        r.settled = true;
+        reservedFunds -= PRIZE;
+        pendingWithdrawals[r.player] += PRIZE;
+
+        emit RoundSettled(roundId, r.player, true);
+    }
+
+    // Pull-payment: only the credited address can withdraw its own winnings.
+    function withdraw() external {
+        uint amount = pendingWithdrawals[msg.sender];
+        require(amount > 0);
+        pendingWithdrawals[msg.sender] = 0;      // effects before interaction
+        msg.sender.transfer(amount);
+    }
+
+    // The owner can withdraw only unreserved bankroll.
+    function withdrawHouseFunds(uint amount) external onlyOwner {
+        require(address(this).balance >= reservedFunds + amount);
+        owner.transfer(amount);
+    }
+}
+```
+
+## How it works
+
+1. **`openRound(keccak256(secret))`**: the house publishes a commitment before any bet. It cannot change the secret afterwards.
+2. **`placeBet(roundId, seed)`**: the player sends exactly 10 ETH and a seed of their choice. The player can't predict the outcome because the house secret is hidden.
+3. **`reveal(roundId, secret)`**: the contract checks the secret against the commitment, then computes `keccak256(secret, seed, roundId) % 15`. Miners have no influence over the result.
+4. **`claimTimeout`**: if the house sees a losing reveal and refuses to submit it, the player is paid after 250 blocks.
+5. **`withdraw`**: winnings are paid with the checks-effects-interactions pattern. Only the credited address can withdraw, and only the fixed prize, never `this.balance`.

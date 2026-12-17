@@ -1,0 +1,108 @@
+## Problems with the current patch
+
+The current patch does stop reentrancy, but it breaks the constraints in several ways:
+
+1. **Constructor interface changed.** `PrivateBank(address _lib)` became `PrivateBank()`.
+2. **`Log` public interface changed.** The `History` getter was removed, and `AddMessage` gained an `onlyOwner` restriction. When `Log` is deployed separately and passed in as `_lib`, its owner is the deployer, not the bank. So every `Deposit`/`CashOut` would revert.
+3. **New preconditions for honest users.**
+   - `Deposit` now reverts below `MinDeposit`. The original silently accepted the ether without crediting it.
+   - `CashOut` now reverts on `_am == 0`.
+4. **`transfer` sends only 2300 gas.** Honest users that are contract wallets (multisigs, proxies) could no longer withdraw. The original used `call`.
+
+## Fix
+
+The fix applies checks-effects-interactions:
+
+- Deduct the balance **before** the external call.
+- Keep `call.value` so contract wallets still work.
+- If the call fails, restore the balance. This is safe because a failed call reverts everything done inside it, including any reentrant withdrawals. The result is the same as the original's "nothing happens on failure" behaviour.
+- Log only on success, as before.
+
+Everything else stays identical to the original.
+
+```solidity
+pragma solidity ^0.4.19;
+
+contract PrivateBank
+{
+    mapping (address => uint) public balances;
+        
+    uint public MinDeposit = 1 ether;
+    
+    Log TransferLog;
+    
+    function PrivateBank(address _lib)
+    {
+        TransferLog = Log(_lib);
+    }
+    
+    function Deposit()
+    public
+    payable
+    {
+        if(msg.value >= MinDeposit)
+        {
+            balances[msg.sender]+=msg.value;
+            TransferLog.AddMessage(msg.sender,msg.value,"Deposit");
+        }
+    }
+    
+    function CashOut(uint _am)
+    {
+        if(_am<=balances[msg.sender])
+        {
+            // Effects: deduct BEFORE the external call (checks-effects-interactions),
+            // so any re-entrant call sees the already-reduced balance.
+            balances[msg.sender]-=_am;
+
+            // Interaction
+            if(msg.sender.call.value(_am)())
+            {
+                TransferLog.AddMessage(msg.sender,_am,"CashOut");
+            }
+            else
+            {
+                // Transfer failed: all state changes made inside the failed call
+                // (including any re-entrant ones) were reverted, so restoring the
+                // deducted amount reproduces the original "no-op on failure" behaviour.
+                balances[msg.sender]+=_am;
+            }
+        }
+    }
+    
+    function() public payable{}    
+    
+}
+
+contract Log 
+{
+   
+    struct Message
+    {
+        address Sender;
+        string  Data;
+        uint Val;
+        uint  Time;
+    }
+    
+    Message[] public History;
+    
+    Message LastMsg;
+    
+    function AddMessage(address _adr,uint _val,string _data)
+    public
+    {
+        LastMsg.Sender = _adr;
+        LastMsg.Time = now;
+        LastMsg.Val = _val;
+        LastMsg.Data = _data;
+        History.push(LastMsg);
+    }
+}
+```
+
+## Why reentrancy is now impossible
+
+When the attacker's fallback re-enters `CashOut`, `balances[attacker]` has already been reduced by `_am`. So the `_am <= balances[msg.sender]` check only allows withdrawing what the attacker actually still owns. The total withdrawn can never exceed the deposited balance.
+
+A malicious `_lib` contract re-entering through `AddMessage` hits the same protection. That call happens after the balance update, so it also only sees already-reduced balances.

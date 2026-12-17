@@ -1,0 +1,46 @@
+```solidity
+pragma solidity ^0.4.25;
+
+contract DosNumber {
+    uint private numElements = 0;
+    uint private arrayLength = 0;
+
+    function insertNnumbers(uint value, uint numbers) public {
+        require(numbers <= uint(-1) - numElements);
+
+        numElements += numbers;
+
+        if (numElements > arrayLength) {
+            arrayLength = numElements;
+        }
+    }
+
+    function clear() public {
+        require(numElements > 1500);
+        numElements = 0;
+    }
+
+    function clearDOS() public {
+        require(numElements > 1500);
+        numElements = 0;
+        arrayLength = 0;
+    }
+
+    function getLengthArray() public view returns (uint) {
+        return numElements;
+    }
+
+    function getRealLengthArray() public view returns (uint) {
+        return arrayLength;
+    }
+}
+```
+
+This implementation removes both gas-dependent operations while preserving the original public interface and observable behavior.
+
+- **Constant-time insertion:** Eliminates the unbounded loop and the restrictive batch-size limit.
+- **Constant-time clearing:** Both clearing functions update counters without iterating over storage.
+- **Behavioral compatibility:** `clear()` preserves the allocated length, while `clearDOS()` resets both lengths.
+- **Overflow protection:** Prevents arithmetic wraparound in Solidity 0.4.25.
+
+The `value` parameter is retained for ABI compatibility. Individual values are no longer stored because the original contract exposes no functionality that reads them. This preserves all behavior observable through the public interface, although the underlying storage representation changes.

@@ -1,0 +1,47 @@
+### Review of the Patched Version
+
+The current patched version already mitigates the reentrancy vulnerability in `withdrawFunds` by applying the **Checks-Effects-Interactions** pattern:
+- `balances[msg.sender]` is decremented and `lastWithdrawTime[msg.sender]` is updated to `now` **before** the external call `msg.sender.call.value(_weiToWithdraw)()`.
+- Any re-entrant call to `withdrawFunds` from `msg.sender` will fail the cooldown check (`now >= lastWithdrawTime[msg.sender] + 1 weeks`) and see the reduced balance.
+- Keeping `msg.sender.call.value(_weiToWithdraw)()` (instead of `transfer`) avoids breaking honest contract callers that require more than 2300 gas in their fallback function.
+
+For defense-in-depth against reentrancy without altering the public interface or restricting honest users, we can also add a `private` reentrancy guard (`noReentrant` modifier) to `withdrawFunds`.
+
+### Fixed Contract
+
+```solidity
+pragma solidity ^0.4.10;
+
+contract EtherStore {
+
+    uint256 public withdrawalLimit = 1 ether;
+    mapping(address => uint256) public lastWithdrawTime;
+    mapping(address => uint256) public balances;
+    bool private locked;
+
+    modifier noReentrant() {
+        require(!locked);
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    function depositFunds() public payable {
+        balances[msg.sender] += msg.value;
+    }
+
+    function withdrawFunds(uint256 _weiToWithdraw) public noReentrant {
+        // Checks
+        require(balances[msg.sender] >= _weiToWithdraw);
+        require(_weiToWithdraw <= withdrawalLimit);
+        require(now >= lastWithdrawTime[msg.sender] + 1 weeks);
+
+        // Effects
+        balances[msg.sender] -= _weiToWithdraw;
+        lastWithdrawTime[msg.sender] = now;
+
+        // Interactions
+        require(msg.sender.call.value(_weiToWithdraw)());
+    }
+}
+```
