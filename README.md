@@ -47,6 +47,8 @@ scripts/
   eval_all.sh            8 kategoriyi değerlendirir (PATCH_ROOT ile kol seçilir)
   make_tables.py         results/tables.md
   make_figures.py        results/figures/fig1-3
+  make_stats.py          results/stats.md (McNemar, döngü tanılamaları)
+  make_types.py          results/types.md (açık türü bazında sonuçlar, Slither kapsamı)
   make_architecture.py   results/figures/fig0_mimari (deney akışı), fig0b_zincir (zincir üstü/dışı)
   probe_testgen.py       Gemini modellerinin test yazma isteğine yanıtı (RQ3)
   probe_gemma.py         OpenRouter Gemma denemesi (RQ3)
@@ -132,7 +134,7 @@ PATCH_ROOT=results/loop_patches     scripts/eval_all.sh gpt-6.3-astra
 # orijinal sözleşmelerin gerçekten açık olduğunun kontrolü (beklenen: hepsi not_mitigated)
 scripts/eval_all.sh gpt-3.5-turbo-solgpt --original
 
-python3 scripts/make_tables.py && python3 scripts/make_figures.py && python3 scripts/make_architecture.py
+python3 scripts/make_tables.py && python3 scripts/make_figures.py && python3 scripts/make_architecture.py && python3 scripts/make_stats.py && python3 scripts/make_types.py
 ```
 
 Yeni yama üretmek için model çağrısı gerekir. Modeller resmi CLI'larla, abonelik hesaplarıyla çağrıldı (API anahtarı kullanılmadı):
